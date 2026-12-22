@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { AdminInstallButton } from '../components/AdminInstallButton';
 import { AdminOrderDetailDrawer } from '../components/AdminOrderDetailDrawer';
 import { AnimatedCheckmark } from '../components/AnimatedCheckmark';
 import { ScrollReveal } from '../components/ScrollReveal';
@@ -392,12 +393,13 @@ export function AdminPage() {
               Admin
             </span>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden text-xs text-yimory-muted sm:inline-block">
+          <div className="flex items-center gap-2.5">
+            <span className="hidden text-xs text-yimory-muted md:inline-block">
               {adminEmail ?? session.user.email}
             </span>
-            <button type="button" onClick={handleSignOut} className="btn-secondary text-xs">
-              <LogOut className="h-3.5 w-3.5" />
+            <AdminInstallButton />
+            <button type="button" onClick={handleSignOut} className="btn-secondary px-3.5 py-2 text-xs sm:text-sm">
+              <LogOut className="h-4 w-4" />
               ออกจากระบบ
             </button>
           </div>
