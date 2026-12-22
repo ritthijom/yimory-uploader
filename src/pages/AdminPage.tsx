@@ -13,7 +13,10 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { AdminOrderDetailDrawer } from '../components/AdminOrderDetailDrawer';
+import { AnimatedCheckmark } from '../components/AnimatedCheckmark';
+import { ScrollReveal } from '../components/ScrollReveal';
 import { StatusBadge } from '../components/StatusBadge';
+import { YimoryLoader } from '../components/YimoryLoader';
 import { YimoryLogo } from '../components/YimoryLogo';
 import {
   createAdminOrder,
@@ -255,11 +258,7 @@ export function AdminPage() {
   };
 
   if (!authReady) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-yimory-coral" />
-      </div>
-    );
+    return <YimoryLoader message="กำลังเชื่อมต่อระบบหลังบ้าน YIMORY..." />;
   }
 
   // Login Screen
@@ -267,9 +266,9 @@ export function AdminPage() {
     return (
       <div className="flex min-h-screen items-center justify-center px-4">
         <div className="card-minimal w-full max-w-sm p-6 sm:p-7">
-          <div className="mb-6 text-center">
-            <YimoryLogo size="lg" />
-            <p className="mt-1 text-xs uppercase tracking-[0.2em] text-yimory-muted">
+          <div className="mb-6 flex flex-col items-center text-center">
+            <YimoryLogo variant="full" size="md" />
+            <p className="mt-2 text-xs uppercase tracking-[0.2em] text-yimory-muted">
               Studio Admin
             </p>
           </div>
@@ -344,18 +343,21 @@ export function AdminPage() {
       <main className="mx-auto max-w-6xl px-4 pt-6 sm:px-6">
         {/* One-time Created Order Link Banner */}
         {createdLink && (
-          <div className="mb-6 rounded-2xl border border-yimory-coral/40 bg-yimory-coral-soft p-5 shadow-soft">
+          <div className="mb-6 rounded-2xl border border-yimory-coral/40 bg-yimory-coral-soft p-5 shadow-soft animate-yimory-pop">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <p className="text-xs font-medium uppercase tracking-wider text-yimory-coral">
-                  สร้างออเดอร์ {createdLink.orderCode} สำเร็จ (ลิงก์แสดงครั้งเดียว)
-                </p>
-                <p className="mt-1 break-all rounded-lg bg-white/90 px-3 py-2 font-mono text-xs text-yimory-ink">
-                  {createdLink.fullUrl}
-                </p>
-                <p className="mt-1.5 text-[11px] text-yimory-muted">
-                  กรุณาคัดลอกลิงก์นี้ส่งให้ลูกค้าทันที ระบบเก็บเฉพาะค่าแฮชของ Token เพื่อความปลอดภัย
-                </p>
+              <div className="flex min-w-0 items-start gap-3">
+                <AnimatedCheckmark size="sm" className="mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium uppercase tracking-wider text-yimory-coral">
+                    สร้างออเดอร์ {createdLink.orderCode} สำเร็จ (ลิงก์แสดงครั้งเดียว)
+                  </p>
+                  <p className="mt-1 break-all rounded-lg bg-white/90 px-3 py-2 font-mono text-xs text-yimory-ink">
+                    {createdLink.fullUrl}
+                  </p>
+                  <p className="mt-1.5 text-[11px] text-yimory-muted">
+                    กรุณาคัดลอกลิงก์นี้ส่งให้ลูกค้าทันที ระบบเก็บเฉพาะค่าแฮชของ Token เพื่อความปลอดภัย
+                  </p>
+                </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <button type="button" onClick={handleCopyNewLink} className="btn-primary text-xs">
@@ -445,7 +447,8 @@ export function AdminPage() {
         </div>
 
         {/* Orders List */}
-        <div className="card-minimal overflow-hidden">
+        <ScrollReveal delayMs={60}>
+          <div className="card-minimal overflow-hidden">
           {loadingOrders && orders.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-16 text-sm text-yimory-muted">
               <Loader2 className="h-5 w-5 animate-spin text-yimory-coral" />
@@ -580,7 +583,8 @@ export function AdminPage() {
               </table>
             </div>
           )}
-        </div>
+          </div>
+        </ScrollReveal>
       </main>
 
       {/* Admin Order Detail Drawer */}

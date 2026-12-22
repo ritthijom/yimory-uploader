@@ -215,14 +215,18 @@ export function UploadModal({
           <div className="mb-4 rounded-2xl border border-yimory-border bg-yimory-bg p-3.5">
             <div className="mb-2 flex items-center justify-between text-xs text-yimory-ink">
               <span className="inline-flex items-center gap-2 font-medium">
-                <Loader2 className="h-4 w-4 animate-spin text-yimory-coral" />
+                <img
+                  src="/logo-icon.png"
+                  alt=""
+                  className="h-5 w-5 object-contain animate-yimory-float"
+                />
                 {busyStage}
               </span>
               {progress > 0 && <span>{progress}%</span>}
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-yimory-border">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-yimory-sand">
               <div
-                className="h-full rounded-full bg-yimory-coral transition-all duration-200"
+                className="h-full rounded-full bg-gradient-to-r from-yimory-coral to-yimory-sun transition-all duration-200"
                 style={{ width: `${Math.max(progress, 12)}%` }}
               />
             </div>

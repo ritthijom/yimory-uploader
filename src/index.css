@@ -9,25 +9,29 @@
   }
 
   body {
-    background-color: #FAF8F5;
-    color: #2C2A29;
+    background-color: #FCF9F5;
+    color: #5A4032;
   }
 }
 
 @layer components {
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-full bg-yimory-coral px-5 py-2.5 text-sm font-medium text-white transition hover:bg-yimory-coral-hover disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-yimory-coral px-5 py-2.5 text-sm font-medium text-white shadow-sm transition-all duration-200 ease-out hover:scale-[1.02] hover:bg-yimory-coral-hover hover:shadow-[0_6px_20px_rgba(226,137,113,0.32)] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:scale-100 disabled:hover:shadow-sm disabled:active:scale-100;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-full border border-yimory-border bg-white px-4 py-2 text-sm font-medium text-yimory-ink transition hover:bg-yimory-sand disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-full border border-yimory-border bg-white px-4 py-2 text-sm font-medium text-yimory-ink transition-all duration-200 ease-out hover:scale-[1.02] hover:border-yimory-coral/45 hover:bg-yimory-sand/60 hover:shadow-[0_4px_14px_rgba(90,64,50,0.08)] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:scale-100 disabled:active:scale-100;
   }
 
   .card-minimal {
-    @apply rounded-2xl border border-yimory-border bg-white shadow-soft;
+    @apply rounded-2xl border border-yimory-border bg-white shadow-soft transition-all duration-200 ease-out hover:border-yimory-coral/35 hover:shadow-[0_10px_28px_rgba(90,64,50,0.09)];
+  }
+
+  .card-interactive {
+    @apply rounded-2xl border border-yimory-border bg-white shadow-soft transition-all duration-200 ease-out hover:scale-[1.02] hover:border-yimory-coral/50 hover:shadow-[0_10px_28px_rgba(226,137,113,0.16)] active:scale-[0.98];
   }
 
   .input-minimal {
-    @apply w-full rounded-xl border border-yimory-border bg-yimory-bg/60 px-3.5 py-2.5 text-sm text-yimory-ink placeholder:text-yimory-muted/70 focus:border-yimory-coral focus:bg-white focus:outline-none focus:ring-2 focus:ring-yimory-coral/15 disabled:cursor-not-allowed disabled:opacity-60;
+    @apply w-full rounded-xl border border-yimory-border bg-yimory-bg/70 px-3.5 py-2.5 text-sm text-yimory-ink placeholder:text-yimory-muted/70 transition-colors duration-150 focus:border-yimory-coral focus:bg-white focus:outline-none focus:ring-2 focus:ring-yimory-coral/20 disabled:cursor-not-allowed disabled:opacity-60;
   }
 }

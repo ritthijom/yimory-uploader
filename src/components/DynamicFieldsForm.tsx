@@ -65,10 +65,10 @@ export function DynamicFieldsForm({
                         type="button"
                         disabled={readOnly}
                         onClick={() => onChangeVariant(variant.key, opt.value)}
-                        className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                        className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all duration-150 ease-out hover:scale-[1.02] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:scale-100 disabled:active:scale-100 ${
                           active
-                            ? 'border-yimory-coral bg-yimory-coral-soft text-yimory-coral'
-                            : 'border-yimory-border bg-white text-yimory-ink hover:bg-yimory-sand/60'
+                            ? 'border-yimory-coral bg-yimory-coral-soft text-yimory-coral shadow-sm'
+                            : 'border-yimory-border bg-white text-yimory-ink hover:border-yimory-coral/40 hover:bg-yimory-sand/60'
                         }`}
                       >
                         {opt.label}
@@ -113,10 +113,10 @@ export function DynamicFieldsForm({
                         type="button"
                         disabled={readOnly}
                         onClick={() => onChangeField(field.field_key, opt.value)}
-                        className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                        className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all duration-150 ease-out hover:scale-[1.02] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:scale-100 disabled:active:scale-100 ${
                           active
-                            ? 'border-yimory-coral bg-yimory-coral-soft text-yimory-coral'
-                            : 'border-yimory-border bg-white text-yimory-ink hover:bg-yimory-sand/60'
+                            ? 'border-yimory-coral bg-yimory-coral-soft text-yimory-coral shadow-sm'
+                            : 'border-yimory-border bg-white text-yimory-ink hover:border-yimory-coral/40 hover:bg-yimory-sand/60'
                         }`}
                       >
                         {opt.label}

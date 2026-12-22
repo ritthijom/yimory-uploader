@@ -2,6 +2,7 @@ import { CheckCircle2, Edit3, Loader2, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { respondToOrderProof } from '../lib/api';
 import type { Order, OrderProof } from '../types/domain';
+import { AnimatedCheckmark } from './AnimatedCheckmark';
 
 interface ProofReviewCardProps {
   orderCode: string;
@@ -162,9 +163,12 @@ export function ProofReviewCard({
             )}
           </div>
         ) : latest.status === 'APPROVED' ? (
-          <p className="text-center text-xs text-emerald-800">
-            คุณยืนยันแบบเวอร์ชัน v{latest.version} เรียบร้อยแล้ว ทีม YIMORY จะดำเนินการผลิตและจัดส่งให้ตามลำดับค่ะ
-          </p>
+          <div className="flex flex-col items-center gap-2 py-1 text-center">
+            <AnimatedCheckmark size="sm" />
+            <p className="text-xs font-medium text-emerald-800">
+              คุณยืนยันแบบเวอร์ชัน v{latest.version} เรียบร้อยแล้ว ทีม YIMORY จะดำเนินการผลิตและจัดส่งให้ตามลำดับค่ะ
+            </p>
+          </div>
         ) : (
           <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
             <p className="font-medium">คำขอแก้ไขที่ส่งไป (v{latest.version}):</p>

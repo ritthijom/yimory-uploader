@@ -1,6 +1,10 @@
 import { authenticateOrderRequest, sanitizeOrderForCustomer } from '../../../_lib/auth';
 import type { Env } from '../../../_lib/env';
-import { errorResponse, jsonResponse } from '../../../_lib/http';
+import { errorResponse, jsonResponse, parseJsonBody } from '../../../_lib/http';
+
+interface SubmitOrderBody {
+  allowIncomplete?: boolean;
+}
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const orderCode = String(params.orderCode ?? '').trim();
@@ -16,6 +20,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (order.status !== 'PENDING_UPLOAD') {
     return errorResponse('สถานะออเดอร์ไม่สามารถยืนยันส่งรูปซ้ำได้', 409, 'ORDER_LOCKED');
   }
+
+  const body = (await parseJsonBody<SubmitOrderBody>(request)) ?? {};
+  const allowIncomplete = Boolean(body.allowIncomplete);
 
   const [slotsRes, fieldsRes, uploadsRes] = await Promise.all([
     supabase
@@ -36,6 +43,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   }
 
   const uploadedSlotIds = new Set((uploadsRes.data ?? []).map((u) => u.slot_id));
+
+  if (uploadedSlotIds.size === 0) {
+    return errorResponse(
+      'กรุณาอัปโหลดรูปอย่างน้อย 1 รูปก่อนกดยืนยันส่งงาน',
+      400,
+      'NO_UPLOADS',
+    );
+  }
+
   const missingSlots = (slotsRes.data ?? [])
     .filter((s) => s.is_required && !uploadedSlotIds.has(s.id))
     .map((s) => ({ id: s.id, slot_key: s.slot_key, label_display: s.label_display }));
@@ -45,12 +61,21 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     .filter((f) => f.is_required && !(fieldValues[f.field_key] ?? '').trim())
     .map((f) => ({ field_key: f.field_key, label_th: f.label_th }));
 
-  if (missingSlots.length > 0 || missingFields.length > 0) {
+  if (missingFields.length > 0) {
     return errorResponse(
-      'กรุณาอัปโหลดรูปและกรอกข้อมูลที่จำเป็นให้ครบทุกช่องก่อนยืนยันส่งงาน',
+      'กรุณากรอกข้อมูลข้อความที่จำเป็นให้ครบก่อนยืนยันส่งงาน',
       400,
-      'INCOMPLETE_ORDER',
-      { missingSlots, missingFields },
+      'MISSING_FIELDS',
+      { missingFields },
+    );
+  }
+
+  if (missingSlots.length > 0 && !allowIncomplete) {
+    return errorResponse(
+      'ยังอัปโหลดรูปไม่ครบทุกช่อง กรุณายืนยันหากต้องการส่งเท่าที่มี',
+      400,
+      'INCOMPLETE_SLOTS',
+      { missingSlots },
     );
   }
 

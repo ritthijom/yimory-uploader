@@ -146,10 +146,12 @@ export function deleteSlotUpload(
 export function submitCustomerOrder(
   orderCode: string,
   token: string,
+  allowIncomplete = false,
 ): Promise<{ order: Order }> {
   return requestJson(`/api/orders/${encodeURIComponent(orderCode)}/submit`, {
     method: 'POST',
-    headers: customerHeaders(token),
+    headers: customerHeaders(token, true),
+    body: JSON.stringify({ allowIncomplete }),
   });
 }
 

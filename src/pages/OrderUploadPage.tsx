@@ -1,20 +1,26 @@
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeftRight,
   Check,
   CheckCircle2,
   Copy,
   Loader2,
+  MessageCircle,
   Send,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatedCheckmark } from '../components/AnimatedCheckmark';
 import { DynamicFieldsForm } from '../components/DynamicFieldsForm';
 import { InAppBrowserBanner } from '../components/InAppBrowserBanner';
 import { ProofReviewCard } from '../components/ProofReviewCard';
+import { ScrollReveal } from '../components/ScrollReveal';
 import { SlotGrid } from '../components/SlotGrid';
 import { StatusBadge } from '../components/StatusBadge';
 import { UploadModal } from '../components/UploadModal';
+import { YimoryLoader } from '../components/YimoryLoader';
 import { YimoryLogo } from '../components/YimoryLogo';
 import {
   fetchCustomerOrder,
@@ -28,6 +34,9 @@ import type {
   OrderUpload,
   ProductSlot,
 } from '../types/domain';
+
+const MESSENGER_URL = 'https://m.me/yimorystudio';
+const LINE_OA_URL = 'https://lin.ee/UQGgETA';
 
 export function OrderUploadPage() {
   const params = new URLSearchParams(window.location.search);
@@ -55,6 +64,8 @@ export function OrderUploadPage() {
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [showIncompleteModal, setShowIncompleteModal] = useState(false);
+  const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
   useEffect(() => {
@@ -74,7 +85,6 @@ export function OrderUploadPage() {
         setPayload(data);
         setUploads(data.uploads);
 
-        // เติมค่า default ของ variant และ fields หากยังว่าง
         const initVariant: Record<string, string> = {};
         for (const v of data.product.variants ?? []) {
           if (v.default) initVariant[v.key] = v.default;
@@ -182,10 +192,12 @@ export function OrderUploadPage() {
     [payload],
   );
 
-  const uploadedRequiredCount = useMemo(
-    () => requiredSlots.filter((s) => uploadsBySlotId.has(s.id)).length,
+  const missingSlots = useMemo(
+    () => requiredSlots.filter((s) => !uploadsBySlotId.has(s.id)),
     [requiredSlots, uploadsBySlotId],
   );
+
+  const uploadedRequiredCount = requiredSlots.length - missingSlots.length;
 
   const missingRequiredFields = useMemo(() => {
     return (payload?.fields ?? []).filter(
@@ -193,11 +205,9 @@ export function OrderUploadPage() {
     );
   }, [payload, fieldValues]);
 
-  const canSubmit =
-    !readOnly &&
-    requiredSlots.length > 0 &&
-    uploadedRequiredCount === requiredSlots.length &&
-    missingRequiredFields.length === 0;
+  // อนุญาตให้กดยืนยันได้เมื่อมีรูปอย่างน้อย 1 รูป และกรอกฟิลด์ข้อความที่จำเป็นครบ (หากรูปไม่ครบจะเด้ง Pop-up เตือนก่อน)
+  const canClickSubmit =
+    !readOnly && uploads.length > 0 && missingRequiredFields.length === 0;
 
   const handleChangeVariant = (key: string, value: string) => {
     const next = { ...selectedVariant, [key]: value };
@@ -239,13 +249,15 @@ export function OrderUploadPage() {
     setActiveSlot(slot);
   };
 
-  const handleSubmitOrder = async () => {
+  const performSubmit = async (allowIncomplete: boolean) => {
     setSubmitError(null);
     setSubmitting(true);
     try {
       await flushAutoSave();
-      const { order } = await submitCustomerOrder(orderCode, token);
+      const { order } = await submitCustomerOrder(orderCode, token, allowIncomplete);
       setPayload((prev) => (prev ? { ...prev, order } : prev));
+      setShowIncompleteModal(false);
+      setShowSuccessModal(true);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'ไม่สามารถยืนยันส่งงานได้');
     } finally {
@@ -253,9 +265,21 @@ export function OrderUploadPage() {
     }
   };
 
+  const handleSubmitButtonClick = () => {
+    if (!canClickSubmit) return;
+    if (missingSlots.length > 0) {
+      setShowIncompleteModal(true);
+      return;
+    }
+    void performSubmit(false);
+  };
+
   const handleCopyReplyCode = async () => {
     if (!payload) return;
-    const text = `ส่งรูปครบเรียบร้อยแล้วค่ะ รหัสออเดอร์: ${payload.order.order_code}`;
+    const customerLabel = payload.order.customer_name
+      ? ` (คุณ ${payload.order.customer_name})`
+      : '';
+    const text = `ส่งรูปเรียบร้อยแล้วค่ะ${customerLabel} รหัสออเดอร์: ${payload.order.order_code}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedCode(true);
@@ -267,21 +291,20 @@ export function OrderUploadPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-3 px-4">
-        <YimoryLogo size="lg" />
-        <div className="inline-flex items-center gap-2 text-sm text-yimory-muted">
-          <Loader2 className="h-4 w-4 animate-spin text-yimory-coral" />
-          กำลังโหลดข้อมูลคำสั่งซื้อ...
-        </div>
-      </div>
+      <YimoryLoader
+        message="กำลังเตรียมหน้าส่งรูปของคุณ..."
+        subMessage="yimory. Personalized Gift Studio"
+      />
     );
   }
 
   if (loadError || !payload) {
     return (
       <div className="flex min-h-screen items-center justify-center px-4">
-        <div className="card-minimal w-full max-w-md p-6 text-center">
-          <YimoryLogo size="md" className="mb-4" />
+        <div className="card-minimal w-full max-w-md p-7 text-center">
+          <div className="mb-4 flex justify-center">
+            <YimoryLogo variant="full" size="md" />
+          </div>
           <AlertCircle className="mx-auto mb-3 h-8 w-8 text-yimory-coral" />
           <h1 className="text-base font-medium text-yimory-ink">ไม่สามารถเปิดหน้าอัปโหลดได้</h1>
           <p className="mt-2 text-sm text-yimory-muted">{loadError}</p>
@@ -291,20 +314,21 @@ export function OrderUploadPage() {
   }
 
   const { order, product, slots, fields } = payload;
+  const customerName = order.customer_name?.trim();
 
   return (
     <div className="min-h-screen pb-16">
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-yimory-border/80 bg-yimory-bg/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-2.5 sm:px-6">
           <div className="flex items-center gap-3">
-            <YimoryLogo size="md" />
+            <YimoryLogo variant="horizontal" size="md" />
             <span className="hidden h-4 w-px bg-yimory-border sm:inline-block" />
             <span className="hidden text-xs text-yimory-muted sm:inline-block">
               {product.name}
             </span>
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <span className="rounded-full bg-yimory-sand px-3 py-1 text-xs font-medium tracking-wide text-yimory-ink">
               {order.order_code}
             </span>
@@ -316,7 +340,28 @@ export function OrderUploadPage() {
       <main className="mx-auto max-w-5xl px-4 pt-5 sm:px-6">
         <InAppBrowserBanner />
 
-        {/* Phase 2: Draft Proof Review Card (แสดงเมื่อทีมงานส่งดราฟต์ให้ตรวจ) */}
+        {/* Personalized Customer Greeting Banner */}
+        {customerName && (
+          <ScrollReveal>
+            <div className="mb-5 flex items-center gap-3.5 rounded-2xl border border-yimory-border bg-gradient-to-r from-white via-yimory-coral-soft/45 to-yimory-sun-soft/60 px-4 py-3.5 shadow-soft transition-all duration-200 hover:border-yimory-coral/40 hover:shadow-[0_8px_24px_rgba(226,137,113,0.14)] sm:px-5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white p-1.5 shadow-sm ring-1 ring-yimory-border/70">
+                <YimoryLogo variant="icon" size="sm" />
+              </div>
+              <div className="min-w-0">
+                <p className="flex items-center gap-1.5 text-sm font-semibold text-yimory-brown sm:text-base">
+                  <span>สวัสดีคุณ {customerName}</span>
+                  <Sparkles className="h-4 w-4 shrink-0 text-yimory-sun" />
+                </p>
+                <p className="mt-0.5 text-xs text-yimory-muted">
+                  ยินดีต้อนรับสู่ YIMORY Studio ค่ะ เลือกอัปโหลดรูปและปรับข้อความสำหรับออเดอร์{' '}
+                  <strong className="font-medium text-yimory-ink">{order.order_code}</strong> ได้เลยนะคะ
+                </p>
+              </div>
+            </div>
+          </ScrollReveal>
+        )}
+
+        {/* Phase 2: Draft Proof Review Card */}
         {(payload.proofs ?? []).length > 0 && (
           <ProofReviewCard
             orderCode={order.order_code}
@@ -338,40 +383,66 @@ export function OrderUploadPage() {
           />
         )}
 
-        {/* Submitted Confirmation Card */}
+        {/* Submitted Confirmation Banner */}
         {readOnly && (
-          <div className="mb-6 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 text-emerald-950 shadow-soft">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-3">
-                <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600" />
-                <div>
-                  <h2 className="text-base font-medium">
-                    ได้รับรูปภาพและรายละเอียดเรียบร้อยแล้ว
-                  </h2>
-                  <p className="mt-1 text-xs leading-relaxed text-emerald-900/80 sm:text-sm">
-                    กรุณากดคัดลอกรหัสออเดอร์ด้านล่างแล้วส่งกลับในแชท เพื่อให้ทีมออกแบบเริ่มดำเนินการได้เลยค่ะ
-                  </p>
+          <ScrollReveal>
+            <div className="mb-6 rounded-2xl border border-emerald-200 bg-emerald-50/75 p-5 text-emerald-950 shadow-soft">
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-start gap-3">
+                    <AnimatedCheckmark size="md" />
+                    <div>
+                      <h2 className="text-base font-medium">
+                        ส่งรูปภาพและรายละเอียดเรียบร้อยแล้ว
+                        {customerName ? ` ขอบคุณค่ะ คุณ ${customerName}` : ''}
+                      </h2>
+                      <p className="mt-1 text-xs leading-relaxed text-emerald-900/80 sm:text-sm">
+                        คัดลอกรหัสออเดอร์แล้วกดแชทต่อทาง Messenger หรือ LINE OA เพื่อแจ้งทีมออกแบบได้เลยค่ะ
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyReplyCode}
+                    className="btn-primary shrink-0"
+                  >
+                    {copiedCode ? (
+                      <>
+                        <Check className="h-4 w-4" />
+                        คัดลอกรหัสแล้ว
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" />
+                        คัดลอกรหัสส่งกลับแชท
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5 border-t border-emerald-200/70 pt-3.5">
+                  <a
+                    href={MESSENGER_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-[#0084FF] px-4 py-2.5 text-xs font-medium text-white shadow-sm transition-all duration-200 hover:scale-[1.02] hover:bg-[#0073E6] hover:shadow-md active:scale-[0.96] sm:flex-initial"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    แชทต่อทาง Facebook Messenger
+                  </a>
+                  <a
+                    href={LINE_OA_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-[#06C755] px-4 py-2.5 text-xs font-medium text-white shadow-sm transition-all duration-200 hover:scale-[1.02] hover:bg-[#05B34C] hover:shadow-md active:scale-[0.96] sm:flex-initial"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    แชทต่อทาง LINE OA
+                  </a>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleCopyReplyCode}
-                className="btn-primary shrink-0"
-              >
-                {copiedCode ? (
-                  <>
-                    <Check className="h-4 w-4" />
-                    คัดลอกข้อความแล้ว
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-4 w-4" />
-                    คัดลอกรหัสส่งกลับแชท
-                  </>
-                )}
-              </button>
             </div>
-          </div>
+          </ScrollReveal>
         )}
 
         {/* Swap Mode Banner */}
@@ -396,7 +467,8 @@ export function OrderUploadPage() {
 
         <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
           {/* Left: Template Grid Preview */}
-          <section className="lg:col-span-7">
+          <ScrollReveal delayMs={40} className="lg:col-span-7">
+            <section>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h1 className="text-lg font-medium text-yimory-ink">{product.name}</h1>
@@ -409,14 +481,14 @@ export function OrderUploadPage() {
                 <span className="text-yimory-coral">
                   {uploadedRequiredCount}/{requiredSlots.length}
                 </span>{' '}
-                ช่องจำเป็น
+                ช่อง
               </div>
             </div>
 
             {/* Progress bar */}
-            <div className="mb-4 h-1.5 w-full overflow-hidden rounded-full bg-yimory-border/70">
+            <div className="mb-4 h-2 w-full overflow-hidden rounded-full bg-yimory-sand">
               <div
-                className="h-full rounded-full bg-yimory-coral transition-all duration-300"
+                className="h-full rounded-full bg-gradient-to-r from-yimory-coral to-yimory-sun transition-all duration-300"
                 style={{
                   width: `${
                     requiredSlots.length > 0
@@ -429,11 +501,8 @@ export function OrderUploadPage() {
 
             <div className="relative">
               {swapping && (
-                <div className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-white/70 backdrop-blur-[1px]">
-                  <span className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-medium shadow-md">
-                    <Loader2 className="h-4 w-4 animate-spin text-yimory-coral" />
-                    กำลังสลับตำแหน่งรูป...
-                  </span>
+                <div className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-white/75 backdrop-blur-[1px]">
+                  <YimoryLoader compact message="กำลังสลับตำแหน่งรูป..." />
                 </div>
               )}
               <SlotGrid
@@ -460,10 +529,12 @@ export function OrderUploadPage() {
                 )}
               </div>
             )}
-          </section>
+            </section>
+          </ScrollReveal>
 
           {/* Right: Dynamic Form + Submit */}
-          <section className="space-y-5 lg:col-span-5">
+          <ScrollReveal delayMs={120} className="space-y-5 lg:col-span-5">
+            <section className="space-y-5">
             <div className="card-minimal p-5">
               <DynamicFieldsForm
                 product={product}
@@ -485,31 +556,30 @@ export function OrderUploadPage() {
                   </div>
                 )}
 
-                {!canSubmit && (
-                  <div className="mb-3 space-y-1 text-xs text-yimory-muted">
-                    {uploadedRequiredCount < requiredSlots.length && (
-                      <p>
-                        • ยังขาดรูปอีก{' '}
-                        <strong className="text-yimory-ink">
-                          {requiredSlots.length - uploadedRequiredCount} ช่อง
-                        </strong>
-                      </p>
-                    )}
-                    {missingRequiredFields.length > 0 && (
-                      <p>
-                        • กรุณากรอกข้อมูลที่จำเป็น:{' '}
-                        <strong className="text-yimory-ink">
-                          {missingRequiredFields.map((f) => f.label_th).join(', ')}
-                        </strong>
-                      </p>
-                    )}
-                  </div>
-                )}
+                <div className="mb-3 space-y-1 text-xs text-yimory-muted">
+                  {uploads.length === 0 && (
+                    <p>• กรุณาอัปโหลดรูปภาพอย่างน้อย 1 รูปก่อนยืนยันส่งงาน</p>
+                  )}
+                  {uploads.length > 0 && missingSlots.length > 0 && (
+                    <p className="text-amber-800">
+                      • อัปโหลดแล้ว {uploadedRequiredCount}/{requiredSlots.length} ช่อง (ยังขาดอีก{' '}
+                      <strong>{missingSlots.length} ช่อง</strong> — สามารถกดส่งเท่าที่มีได้)
+                    </p>
+                  )}
+                  {missingRequiredFields.length > 0 && (
+                    <p>
+                      • กรุณากรอกข้อมูลที่จำเป็น:{' '}
+                      <strong className="text-yimory-ink">
+                        {missingRequiredFields.map((f) => f.label_th).join(', ')}
+                      </strong>
+                    </p>
+                  )}
+                </div>
 
                 <button
                   type="button"
-                  disabled={!canSubmit || submitting}
-                  onClick={handleSubmitOrder}
+                  disabled={!canClickSubmit || submitting}
+                  onClick={handleSubmitButtonClick}
                   className="btn-primary w-full py-3 text-sm"
                 >
                   {submitting ? (
@@ -529,7 +599,8 @@ export function OrderUploadPage() {
                 </p>
               </div>
             )}
-          </section>
+            </section>
+          </ScrollReveal>
         </div>
       </main>
 
@@ -558,6 +629,159 @@ export function OrderUploadPage() {
           }}
           onStartSwap={(slotId) => setSwapSourceSlotId(slotId)}
         />
+      )}
+
+      {/* Incomplete Photos Warning Pop-up */}
+      {showIncompleteModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-yimory-ink/45 p-4 backdrop-blur-[2px]"
+          onClick={submitting ? undefined : () => setShowIncompleteModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-yimory-sun-soft text-amber-700">
+              <AlertTriangle className="h-6 w-6" />
+            </div>
+            <h3 className="text-center text-base font-semibold text-yimory-ink">
+              ยังอัปโหลดรูปไม่ครบทุกช่อง ({uploadedRequiredCount}/{requiredSlots.length} ช่อง)
+            </h3>
+            <p className="mt-2 text-center text-xs leading-relaxed text-yimory-muted">
+              คุณยังไม่ได้ใส่รูปในอีก {missingSlots.length} ช่อง หากต้องการให้ทีมออกแบบจัดวางเท่าที่มี
+              หรือรอส่งเพิ่มเติมภายหลังในแชท สามารถกดยืนยันส่งได้เลยค่ะ
+            </p>
+
+            <div className="mt-3 max-h-28 overflow-y-auto rounded-xl border border-yimory-border bg-yimory-bg/70 px-3.5 py-2.5 text-xs text-yimory-ink">
+              <p className="mb-1 font-medium text-yimory-muted">ช่องที่ยังว่าง:</p>
+              <div className="flex flex-wrap gap-1.5">
+                {missingSlots.map((s) => (
+                  <span
+                    key={s.id}
+                    className="rounded-full bg-white px-2.5 py-0.5 text-[11px] ring-1 ring-yimory-border"
+                  >
+                    {s.label_display}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {submitError && (
+              <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                {submitError}
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setShowIncompleteModal(false)}
+                className="btn-secondary flex-1 py-2.5 text-xs"
+              >
+                กลับไปอัปโหลดเพิ่ม
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void performSubmit(true)}
+                className="btn-primary flex-1 py-2.5 text-xs"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    กำลังส่งงาน...
+                  </>
+                ) : (
+                  'ยืนยันส่งเท่าที่มี'
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Post-Submit Success Pop-up with Messenger & LINE OA */}
+      {showSuccessModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-yimory-ink/45 p-4 backdrop-blur-[2px]"
+          onClick={() => setShowSuccessModal(false)}
+        >
+          <div
+            className="relative w-full max-w-md rounded-3xl bg-white p-6 text-center shadow-2xl animate-yimory-pop"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setShowSuccessModal(false)}
+              className="absolute right-4 top-4 rounded-full p-1.5 text-yimory-muted transition hover:bg-yimory-sand active:scale-95"
+              aria-label="ปิด"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <div className="mx-auto mb-3 flex items-center justify-center gap-3">
+              <AnimatedCheckmark size="lg" />
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              ส่งรูปเรียบร้อยแล้ว!
+            </div>
+
+            <h3 className="mt-3 text-lg font-semibold text-yimory-brown">
+              {customerName
+                ? `ขอบคุณค่ะ คุณ ${customerName}`
+                : 'ขอบคุณที่ไว้วางใจ YIMORY ค่ะ'}
+            </h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-yimory-muted">
+              เราได้รับรูปภาพของออเดอร์{' '}
+              <strong className="text-yimory-ink">{order.order_code}</strong> เรียบร้อยแล้ว
+              สามารถกดปุ่มด้านล่างเพื่อแจ้งแอดมินและแชทต่อได้เลยค่ะ
+            </p>
+
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={handleCopyReplyCode}
+                className="btn-secondary w-full py-2.5 text-xs"
+              >
+                {copiedCode ? (
+                  <>
+                    <Check className="h-4 w-4 text-emerald-600" />
+                    คัดลอกรหัสออเดอร์ ({order.order_code}) แล้ว
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-4 w-4" />
+                    คัดลอกรหัสออเดอร์ ({order.order_code})
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="mt-3 space-y-2.5">
+              <a
+                href={MESSENGER_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#0084FF] px-5 py-3 text-sm font-medium text-white shadow-sm transition-all duration-200 hover:scale-[1.02] hover:bg-[#0073E6] hover:shadow-md active:scale-[0.96]"
+              >
+                <MessageCircle className="h-4 w-4" />
+                แชทต่อทาง Facebook Messenger
+              </a>
+              <a
+                href={LINE_OA_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#06C755] px-5 py-3 text-sm font-medium text-white shadow-sm transition-all duration-200 hover:scale-[1.02] hover:bg-[#05B34C] hover:shadow-md active:scale-[0.96]"
+              >
+                <MessageCircle className="h-4 w-4" />
+                แชทต่อทาง LINE OA
+              </a>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -16,10 +16,9 @@ export function App() {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center px-4 text-center">
       <div className="card-minimal w-full max-w-md p-8">
-        <YimoryLogo size="lg" />
-        <p className="mt-2 text-xs uppercase tracking-[0.2em] text-yimory-muted">
-          Yimory Studio
-        </p>
+        <div className="flex justify-center">
+          <YimoryLogo variant="full" size="lg" />
+        </div>
         <p className="mt-5 text-sm leading-relaxed text-yimory-muted">
           ระบบส่งรูปภาพสำหรับงานกรอบรูปสั่งทำ
           <br />

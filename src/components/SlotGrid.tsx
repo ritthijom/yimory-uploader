@@ -90,14 +90,14 @@ export function SlotGrid({
                   gridRow: `${slot.grid_area.rowStart} / ${slot.grid_area.rowEnd}`,
                   gridColumn: `${slot.grid_area.colStart} / ${slot.grid_area.colEnd}`,
                 }}
-                className={`group relative flex flex-col items-center justify-between overflow-hidden rounded-lg border text-center transition focus:outline-none ${
+                className={`group relative flex flex-col items-center justify-between overflow-hidden rounded-lg border text-center transition-all duration-200 ease-out hover:scale-[1.02] hover:shadow-[0_6px_18px_rgba(226,137,113,0.18)] active:scale-[0.96] focus:outline-none ${
                   isSwapSource
                     ? 'border-yimory-coral ring-2 ring-yimory-coral bg-yimory-coral-soft/40'
                     : isSwapTargetCandidate
                       ? 'border-dashed border-yimory-coral/70 bg-yimory-coral-soft/20 hover:bg-yimory-coral-soft/40'
                       : upload
-                        ? 'border-yimory-border/80 bg-white hover:border-yimory-ink/40'
-                        : 'border-dashed border-yimory-border bg-yimory-bg/80 hover:border-yimory-coral/60 hover:bg-yimory-coral-soft/20'
+                        ? 'border-yimory-border/80 bg-white hover:border-yimory-coral/60'
+                        : 'border-dashed border-yimory-border bg-yimory-bg/80 hover:border-yimory-coral/60 hover:bg-yimory-coral-soft/25'
                 } ${isCenterHero ? 'p-2 sm:p-3' : 'p-1 sm:p-1.5'}`}
               >
                 {/* Header ข้อความด้านบนรูปตรงกลาง (เฉพาะ grid_ring ที่ตั้งค่าไว้ใน layout_config) */}
