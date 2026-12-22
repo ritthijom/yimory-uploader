@@ -36,13 +36,19 @@ export function SlotGrid({
   const footerDateKey = product.layout_config?.centerFooterDateField;
 
   const headerText = headerFieldKey ? (fieldValues[headerFieldKey] ?? '').trim() : '';
-  const decoration = decorationFieldKey ? fieldValues[decorationFieldKey] : 'none';
+  const rawDecoration = decorationFieldKey ? fieldValues[decorationFieldKey] : 'none';
+  const decorationSymbol =
+    !rawDecoration || rawDecoration === 'none'
+      ? ''
+      : rawDecoration === 'heart'
+        ? '♡'
+        : rawDecoration;
   const footerTitle = footerTitleKey ? (fieldValues[footerTitleKey] ?? '').trim() : '';
   const footerDate = footerDateKey ? (fieldValues[footerDateKey] ?? '').trim() : '';
 
   const formattedHeader = headerText
-    ? decoration === 'heart'
-      ? `♡ ${headerText} ♡`
+    ? decorationSymbol
+      ? `${decorationSymbol} ${headerText} ${decorationSymbol}`
       : headerText
     : '';
 

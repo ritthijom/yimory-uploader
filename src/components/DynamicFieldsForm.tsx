@@ -1,5 +1,7 @@
-import { Check, Loader2 } from 'lucide-react';
+import { Check, CheckCircle2, Edit2, Loader2, SmilePlus } from 'lucide-react';
+import { useRef, useState } from 'react';
 import type { Product, ProductField, VariantOption } from '../types/domain';
+import { SymbolPickerTray } from './SymbolPickerTray';
 
 interface DynamicFieldsFormProps {
   product: Product;
@@ -12,7 +14,7 @@ interface DynamicFieldsFormProps {
   onChangeField: (key: string, value: string) => void;
 }
 
-const SWATCH_COLORS: Record<string, { bg: string; ring?: string }> = {
+const SWATCH_COLORS: Record<string, { bg: string }> = {
   white: { bg: 'linear-gradient(135deg, #FFFFFF 0%, #F4F1EC 100%)' },
   natural_wood: { bg: 'linear-gradient(135deg, #DFC5A4 0%, #C6A378 100%)' },
   warm_white: { bg: 'linear-gradient(135deg, #FFFDF9 0%, #F7F1E8 100%)' },
@@ -30,6 +32,19 @@ function hasColorSwatches(options: VariantOption[]): boolean {
   return options.length > 0 && options.every((o) => Boolean(SWATCH_COLORS[o.value]));
 }
 
+function smoothScrollToElement(el: HTMLElement | null) {
+  if (!el) return;
+  const prefersReduced =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  window.setTimeout(() => {
+    el.scrollIntoView({
+      behavior: prefersReduced ? 'auto' : 'smooth',
+      block: 'center',
+    });
+  }, 180);
+}
+
 export function DynamicFieldsForm({
   product,
   fields,
@@ -40,6 +55,40 @@ export function DynamicFieldsForm({
   onChangeVariant,
   onChangeField,
 }: DynamicFieldsFormProps) {
+  const variantRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const fieldRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const [openInsertTrayFieldKey, setOpenInsertTrayFieldKey] = useState<string | null>(null);
+  const [overridePreselected, setOverridePreselected] = useState(false);
+
+  const variants = product.variants ?? [];
+  const decorationFieldKey = product.layout_config?.centerHeaderDecorationField ?? 'name_decoration';
+  const isPreselectedByAdmin =
+    selectedVariant?._locked_by_admin === 'true' && !overridePreselected;
+
+  const handleSelectVariantAndAdvance = (idx: number, key: string, value: string) => {
+    onChangeVariant(key, value);
+    // เลื่อนไปยังหัวข้อถัดไปอัตโนมัติแบบ Apple Configurator
+    if (idx + 1 < variants.length) {
+      smoothScrollToElement(variantRefs.current[idx + 1]);
+    } else if (fields.length > 0) {
+      smoothScrollToElement(fieldRefs.current[0]);
+    }
+  };
+
+  const handleSelectFieldAndAdvance = (idx: number, key: string, value: string) => {
+    onChangeField(key, value);
+    if (idx + 1 < fields.length) {
+      smoothScrollToElement(fieldRefs.current[idx + 1]);
+    }
+  };
+
+  const handleInsertSymbolIntoText = (field: ProductField, symbol: string) => {
+    const current = fieldValues[field.field_key] ?? '';
+    const next = current + symbol;
+    if (field.max_length && next.length > field.max_length) return;
+    onChangeField(field.field_key, next);
+  };
+
   return (
     <div className="space-y-6">
       {/* Header + Auto-save indicator */}
@@ -49,7 +98,7 @@ export function DynamicFieldsForm({
             ปรับแต่งกรอบและข้อความ
           </h2>
           <p className="mt-0.5 text-sm text-yimory-muted">
-            เลือกตัวเลือกที่ต้องการ ระบบบันทึกให้อัตโนมัติ
+            เลือกตัวเลือกทีละขั้น ระบบจะเลื่อนไปยังหัวข้อถัดไปและบันทึกให้อัตโนมัติ
           </p>
         </div>
         <div className="text-sm">
@@ -73,15 +122,73 @@ export function DynamicFieldsForm({
         </div>
       </div>
 
-      {/* Product Variants — Apple-style spacious cards & color swatches */}
-      {product.variants && product.variants.length > 0 && (
+      {/* Product Variants — แสดงสรุปกระชับถ้าแอดมินเลือกให้แล้วจากแชท หรือแสดงตัวเลือกสไตล์ Apple ถ้าลูกค้าเลือกเอง */}
+      {variants.length > 0 && isPreselectedByAdmin ? (
+        <div className="rounded-2xl border border-emerald-200/90 bg-emerald-50/50 p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
+              <div>
+                <h3 className="text-base font-semibold text-yimory-brown">
+                  ตัวเลือกกรอบที่คุณยืนยันไว้ในแชท
+                </h3>
+                <p className="text-xs sm:text-sm text-yimory-muted">
+                  แอดมินตั้งค่าไว้ให้เรียบร้อยแล้ว ไม่ต้องเลือกซ้ำค่ะ
+                </p>
+              </div>
+            </div>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => setOverridePreselected(true)}
+                className="inline-flex items-center gap-1 rounded-full border border-yimory-border bg-white px-3 py-1 text-xs font-medium text-yimory-muted transition hover:border-yimory-coral/50 hover:text-yimory-ink active:scale-95"
+              >
+                <Edit2 className="h-3.5 w-3.5" />
+                เปลี่ยนตัวเลือก
+              </button>
+            )}
+          </div>
+
+          <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {variants.map((variant) => {
+              const currentVal = selectedVariant[variant.key] ?? variant.default ?? '';
+              const opt = variant.options.find((o) => o.value === currentVal);
+              const { main } = splitLabelAndHint(opt?.label ?? currentVal ?? '-');
+              const swatch = SWATCH_COLORS[currentVal];
+              return (
+                <div
+                  key={variant.key}
+                  className="flex items-center gap-2.5 rounded-xl border border-yimory-border/80 bg-white px-3.5 py-2.5"
+                >
+                  {swatch && (
+                    <span
+                      className="h-5 w-5 shrink-0 rounded-full shadow-inner ring-1 ring-yimory-border"
+                      style={{ background: swatch.bg }}
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-yimory-muted">{variant.label}</p>
+                    <p className="truncate text-sm font-semibold text-yimory-ink">{main}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : variants.length > 0 ? (
         <div className="space-y-6">
-          {product.variants.map((variant, idx) => {
+          {variants.map((variant, idx) => {
             const currentValue = selectedVariant[variant.key] ?? variant.default ?? '';
             const isColorGroup = hasColorSwatches(variant.options);
 
             return (
-              <div key={variant.key} className="space-y-3">
+              <div
+                key={variant.key}
+                ref={(el) => {
+                  variantRefs.current[idx] = el;
+                }}
+                className="scroll-mt-24 space-y-3"
+              >
                 <div className="flex items-baseline gap-2">
                   <span className="text-base sm:text-lg font-semibold tracking-tight text-yimory-ink">
                     {idx + 1}. {variant.label}.
@@ -101,7 +208,7 @@ export function DynamicFieldsForm({
                           key={opt.value}
                           type="button"
                           disabled={readOnly}
-                          onClick={() => onChangeVariant(variant.key, opt.value)}
+                          onClick={() => handleSelectVariantAndAdvance(idx, variant.key, opt.value)}
                           className={`group relative flex flex-col items-center justify-center gap-2.5 rounded-2xl border-2 px-4 py-4 text-center transition-all duration-200 ease-out hover:scale-[1.02] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:scale-100 ${
                             active
                               ? 'border-yimory-coral bg-yimory-coral-soft/40 shadow-[0_6px_20px_rgba(226,137,113,0.16)] ring-2 ring-yimory-coral/15'
@@ -136,7 +243,7 @@ export function DynamicFieldsForm({
                           key={opt.value}
                           type="button"
                           disabled={readOnly}
-                          onClick={() => onChangeVariant(variant.key, opt.value)}
+                          onClick={() => handleSelectVariantAndAdvance(idx, variant.key, opt.value)}
                           className={`flex items-center justify-between gap-3 rounded-2xl border-2 px-4 py-4 text-left transition-all duration-200 ease-out hover:scale-[1.015] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:scale-100 ${
                             active
                               ? 'border-yimory-coral bg-yimory-coral-soft/40 shadow-[0_6px_20px_rgba(226,137,113,0.16)] ring-2 ring-yimory-coral/15'
@@ -167,28 +274,40 @@ export function DynamicFieldsForm({
             );
           })}
         </div>
-      )}
+      ) : null}
 
       {/* Divider */}
-      {product.variants && product.variants.length > 0 && fields.length > 0 && (
+      {variants.length > 0 && fields.length > 0 && (
         <hr className="border-yimory-border/80" />
       )}
 
       {/* Dynamic Product Fields */}
-      <div className="space-y-5">
-        {fields.map((field) => {
+      <div className="space-y-6">
+        {fields.map((field, idx) => {
           const val = fieldValues[field.field_key] ?? '';
           const selectOptions = Array.isArray(field.options) ? field.options : [];
+          const isDecorationField = field.field_key === decorationFieldKey;
           const isSelectSwatch = field.input_type === 'select' && hasColorSwatches(selectOptions);
+          const isTextWithEmojiInsert =
+            field.input_type === 'text' &&
+            (field.field_key === product.layout_config?.centerHeaderField ||
+              field.field_key.includes('name') ||
+              field.field_key.includes('title'));
 
           return (
-            <div key={field.id} className="space-y-2">
+            <div
+              key={field.id}
+              ref={(el) => {
+                fieldRefs.current[idx] = el;
+              }}
+              className="scroll-mt-24 space-y-2.5"
+            >
               <div className="flex items-baseline justify-between gap-2">
                 <label
                   htmlFor={`field-${field.field_key}`}
                   className="text-base font-semibold text-yimory-ink"
                 >
-                  {field.label_th}
+                  {(isPreselectedByAdmin ? 0 : variants.length) + idx + 1}. {field.label_th}
                   {field.is_required && <span className="ml-1 text-yimory-coral">*</span>}
                 </label>
                 {field.max_length && field.input_type !== 'select' && (
@@ -198,8 +317,24 @@ export function DynamicFieldsForm({
                 )}
               </div>
 
-              {field.input_type === 'select' && selectOptions.length > 0 ? (
-                <div className={`grid gap-2.5 ${isSelectSwatch ? 'grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}`}>
+              {isDecorationField ? (
+                <div className="space-y-2">
+                  <p className="text-xs sm:text-sm text-yimory-muted">
+                    แตะเลือกสัญลักษณ์ข้างชื่อได้หลายแบบ (พรีวิวจะเปลี่ยนทันที)
+                  </p>
+                  <SymbolPickerTray
+                    selectedValue={val || field.default_value || 'heart'}
+                    showNoneOption
+                    disabled={readOnly}
+                    onSelect={(sym) => handleSelectFieldAndAdvance(idx, field.field_key, sym)}
+                  />
+                </div>
+              ) : field.input_type === 'select' && selectOptions.length > 0 ? (
+                <div
+                  className={`grid gap-2.5 ${
+                    isSelectSwatch ? 'grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'
+                  }`}
+                >
                   {selectOptions.map((opt) => {
                     const active = (val || field.default_value || '') === opt.value;
                     const { main, hint } = splitLabelAndHint(opt.label);
@@ -211,7 +346,7 @@ export function DynamicFieldsForm({
                           key={opt.value}
                           type="button"
                           disabled={readOnly}
-                          onClick={() => onChangeField(field.field_key, opt.value)}
+                          onClick={() => handleSelectFieldAndAdvance(idx, field.field_key, opt.value)}
                           className={`relative flex flex-col items-center justify-center gap-2 rounded-2xl border-2 px-3 py-3.5 text-center transition-all duration-200 hover:scale-[1.02] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60 ${
                             active
                               ? 'border-yimory-coral bg-yimory-coral-soft/40 ring-2 ring-yimory-coral/15'
@@ -236,7 +371,7 @@ export function DynamicFieldsForm({
                         key={opt.value}
                         type="button"
                         disabled={readOnly}
-                        onClick={() => onChangeField(field.field_key, opt.value)}
+                        onClick={() => handleSelectFieldAndAdvance(idx, field.field_key, opt.value)}
                         className={`flex items-center justify-between gap-3 rounded-2xl border-2 px-4 py-3.5 text-left transition-all duration-200 hover:scale-[1.015] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60 ${
                           active
                             ? 'border-yimory-coral bg-yimory-coral-soft/40 shadow-[0_6px_20px_rgba(226,137,113,0.16)] ring-2 ring-yimory-coral/15'
@@ -276,16 +411,50 @@ export function DynamicFieldsForm({
                   className="input-minimal resize-none"
                 />
               ) : (
-                <input
-                  id={`field-${field.field_key}`}
-                  type="text"
-                  disabled={readOnly}
-                  maxLength={field.max_length ?? undefined}
-                  value={val}
-                  onChange={(e) => onChangeField(field.field_key, e.target.value)}
-                  placeholder={field.default_value ?? ''}
-                  className="input-minimal"
-                />
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <input
+                      id={`field-${field.field_key}`}
+                      type="text"
+                      disabled={readOnly}
+                      maxLength={field.max_length ?? undefined}
+                      value={val}
+                      onChange={(e) => onChangeField(field.field_key, e.target.value)}
+                      placeholder={field.default_value ?? ''}
+                      className="input-minimal"
+                    />
+                    {isTextWithEmojiInsert && !readOnly && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenInsertTrayFieldKey((cur) =>
+                            cur === field.field_key ? null : field.field_key,
+                          )
+                        }
+                        title="เพิ่มอิโมจิ / สัญลักษณ์ในข้อความ"
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-3 text-sm font-medium transition active:scale-95 ${
+                          openInsertTrayFieldKey === field.field_key
+                            ? 'border-yimory-coral bg-yimory-coral-soft text-yimory-coral'
+                            : 'border-yimory-border bg-white text-yimory-ink hover:bg-yimory-sand'
+                        }`}
+                      >
+                        <SmilePlus className="h-5 w-5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {openInsertTrayFieldKey === field.field_key && !readOnly && (
+                    <div className="space-y-1.5">
+                      <p className="text-xs text-yimory-muted">
+                        แตะเพื่อเพิ่มสัญลักษณ์/อิโมจิผสมลงในข้อความได้หลายตัว:
+                      </p>
+                      <SymbolPickerTray
+                        disabled={readOnly}
+                        onSelect={(sym) => handleInsertSymbolIntoText(field, sym)}
+                      />
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           );

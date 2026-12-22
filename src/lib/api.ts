@@ -210,6 +210,7 @@ export function createAdminOrder(
     channel: OrderChannel;
     externalRef?: string;
     customerName?: string;
+    selectedVariant?: Record<string, string>;
     customerNote?: string;
   },
 ): Promise<{ order: Order; uploadToken: string; uploadPath: string }> {

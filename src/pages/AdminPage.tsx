@@ -100,6 +100,8 @@ export function AdminPage() {
   const [newCustomerName, setNewCustomerName] = useState('');
   const [newExternalRef, setNewExternalRef] = useState('');
   const [newCustomerNote, setNewCustomerNote] = useState('');
+  const [preselectVariants, setPreselectVariants] = useState(false);
+  const [newSelectedVariant, setNewSelectedVariant] = useState<Record<string, string>>({});
   const [createdLink, setCreatedLink] = useState<{
     orderCode: string;
     fullUrl: string;
@@ -202,18 +204,34 @@ export function AdminPage() {
     setAdminEmail(null);
   };
 
+  const selectedCreateProduct = products.find((p) => p.id === newProductId) ?? null;
+
+  useEffect(() => {
+    if (!selectedCreateProduct) return;
+    const defaults: Record<string, string> = {};
+    for (const v of selectedCreateProduct.variants ?? []) {
+      defaults[v.key] = v.default ?? v.options?.[0]?.value ?? '';
+    }
+    setNewSelectedVariant(defaults);
+  }, [selectedCreateProduct?.id]);
+
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!session?.access_token || !newProductId) return;
     setCreating(true);
     setDashboardError(null);
     try {
+      const selectedVariantPayload = preselectVariants
+        ? { ...newSelectedVariant, _locked_by_admin: 'true' }
+        : undefined;
+
       const res = await createAdminOrder(session.access_token, {
         productId: newProductId,
         channel: newChannel,
         orderCode: newOrderCode.trim() || undefined,
         customerName: newCustomerName.trim() || undefined,
         externalRef: newExternalRef.trim() || undefined,
+        selectedVariant: selectedVariantPayload,
         customerNote: newCustomerNote.trim() || undefined,
       });
 
@@ -225,6 +243,7 @@ export function AdminPage() {
       setNewCustomerName('');
       setNewExternalRef('');
       setNewCustomerNote('');
+      setPreselectVariants(false);
       await loadDashboardData();
     } catch (err) {
       setDashboardError(err instanceof Error ? err.message : 'สร้างออเดอร์ไม่สำเร็จ');
@@ -609,6 +628,7 @@ export function AdminPage() {
                             </p>
                             <p className="mt-0.5 text-xs text-yimory-muted">
                               {Object.entries(order.selected_variant ?? {})
+                                .filter(([k]) => !k.startsWith('_'))
                                 .map(([, v]) => v)
                                 .join(' • ')}
                               {order.external_ref ? ` • Ref: ${order.external_ref}` : ''}
@@ -713,6 +733,7 @@ export function AdminPage() {
                           </div>
                           <div className="mt-0.5 text-xs text-yimory-muted">
                             {Object.entries(order.selected_variant ?? {})
+                              .filter(([k]) => !k.startsWith('_'))
                               .map(([, v]) => v)
                               .join(' • ')}
                           </div>
@@ -862,7 +883,7 @@ export function AdminPage() {
           onClick={() => setShowCreateModal(false)}
         >
           <div
-            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-xl"
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-4 flex items-center justify-between">
@@ -958,8 +979,67 @@ export function AdminPage() {
                 />
               </div>
 
+              {/* Optional: Admin pre-selects frame options agreed in chat */}
+              {selectedCreateProduct && (selectedCreateProduct.variants ?? []).length > 0 && (
+                <div className="rounded-2xl border border-yimory-border bg-yimory-bg/70 p-4">
+                  <label className="flex cursor-pointer items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={preselectVariants}
+                      onChange={(e) => setPreselectVariants(e.target.checked)}
+                      className="mt-1 h-4 w-4 rounded border-yimory-border accent-yimory-coral"
+                    />
+                    <div>
+                      <p className="text-sm font-semibold text-yimory-ink">
+                        เลือกตัวเลือกกรอบให้ลูกค้าล่วงหน้า (ตามที่ตกลงในแชท)
+                      </p>
+                      <p className="text-xs text-yimory-muted">
+                        ถ้าติ๊กเลือก ลูกค้าจะเห็นสรุปสเปกที่แอดมินเลือกไว้ให้เลย (กันงง) หากไม่ติ๊ก ลูกค้าจะเลือกเองเหมือนเดิม
+                      </p>
+                    </div>
+                  </label>
+
+                  {preselectVariants && (
+                    <div className="mt-4 space-y-3 border-t border-yimory-border/70 pt-3.5">
+                      {selectedCreateProduct.variants.map((variant) => (
+                        <div key={variant.key}>
+                          <label className="mb-1.5 block text-xs font-semibold text-yimory-ink">
+                            {variant.label}
+                          </label>
+                          <div className="flex flex-wrap gap-2">
+                            {variant.options.map((opt) => {
+                              const active =
+                                (newSelectedVariant[variant.key] ?? variant.default) === opt.value;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() =>
+                                    setNewSelectedVariant((prev) => ({
+                                      ...prev,
+                                      [variant.key]: opt.value,
+                                    }))
+                                  }
+                                  className={`rounded-full border px-3.5 py-1.5 text-xs sm:text-sm font-medium transition active:scale-95 ${
+                                    active
+                                      ? 'border-yimory-coral bg-yimory-coral text-white shadow-sm'
+                                      : 'border-yimory-border bg-white text-yimory-ink hover:bg-yimory-sand'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-yimory-ink">
+                <label className="mb-1.5 block text-sm font-medium text-yimory-ink">
                   หมายเหตุเบื้องต้น
                 </label>
                 <textarea
