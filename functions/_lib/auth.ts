@@ -34,7 +34,8 @@ export interface OrderRecord {
   id: string;
   order_code: string;
   access_token_hash: string;
-  channel: 'FACEBOOK' | 'SHOPEE' | 'DIRECT';
+  upload_link_path?: string | null;
+  channel: 'FB' | 'LINE' | 'SP' | 'TM' | 'DIRECT' | 'FACEBOOK' | 'SHOPEE';
   external_ref: string | null;
   customer_name: string | null;
   product_id: string;
@@ -49,7 +50,7 @@ export interface OrderRecord {
 }
 
 export function sanitizeOrderForCustomer(order: OrderRecord) {
-  const { access_token_hash: _hidden, ...safeOrder } = order;
+  const { access_token_hash: _hidden, upload_link_path: _hiddenLink, ...safeOrder } = order;
   return safeOrder;
 }
 

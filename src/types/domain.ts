@@ -1,4 +1,19 @@
-export type OrderChannel = 'FACEBOOK' | 'SHOPEE' | 'DIRECT';
+export type OrderChannel =
+  | 'FB'
+  | 'LINE'
+  | 'SP'
+  | 'TM'
+  | 'DIRECT'
+  | 'FACEBOOK'
+  | 'SHOPEE';
+
+export const ORDER_CHANNEL_OPTIONS: { value: OrderChannel; label: string }[] = [
+  { value: 'FB', label: 'FB (Facebook)' },
+  { value: 'LINE', label: 'Line (LINE OA)' },
+  { value: 'SP', label: 'SP (Shopee)' },
+  { value: 'TM', label: 'TM (TikTok / Marketplace)' },
+  { value: 'DIRECT', label: 'Direct (สั่งตรง)' },
+];
 
 export type OrderStatus =
   | 'PENDING_UPLOAD'
@@ -133,6 +148,7 @@ export interface CustomerOrderPayload {
 }
 
 export interface AdminOrderListItem extends Order {
+  upload_link_path?: string | null;
   products: {
     id: string;
     slug: string;

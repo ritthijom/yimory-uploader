@@ -25,18 +25,18 @@ export function DynamicFieldsForm({
   return (
     <div className="space-y-5">
       {/* Auto-save status header */}
-      <div className="flex items-center justify-between">
-        <h2 className="text-base font-medium text-yimory-ink">รายละเอียดกรอบและข้อความ</h2>
-        <div className="text-xs text-yimory-muted">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold text-yimory-ink">รายละเอียดกรอบและข้อความ</h2>
+        <div className="text-sm text-yimory-muted">
           {saveState === 'saving' && (
             <span className="inline-flex items-center gap-1.5">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-yimory-coral" />
+              <Loader2 className="h-4 w-4 animate-spin text-yimory-coral" />
               กำลังบันทึก...
             </span>
           )}
           {saveState === 'saved' && (
             <span className="inline-flex items-center gap-1 text-emerald-700">
-              <Check className="h-3.5 w-3.5" />
+              <Check className="h-4 w-4" />
               บันทึกอัตโนมัติแล้ว
             </span>
           )}
@@ -53,10 +53,10 @@ export function DynamicFieldsForm({
             const currentValue = selectedVariant[variant.key] ?? variant.default ?? '';
             return (
               <div key={variant.key}>
-                <label className="mb-2 block text-xs font-medium text-yimory-ink">
+                <label className="mb-2 block text-sm sm:text-base font-medium text-yimory-ink">
                   {variant.label}
                 </label>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2.5">
                   {variant.options.map((opt) => {
                     const active = currentValue === opt.value;
                     return (
@@ -65,7 +65,7 @@ export function DynamicFieldsForm({
                         type="button"
                         disabled={readOnly}
                         onClick={() => onChangeVariant(variant.key, opt.value)}
-                        className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all duration-150 ease-out hover:scale-[1.02] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:scale-100 disabled:active:scale-100 ${
+                        className={`rounded-full border px-4 py-2 text-sm sm:text-base font-medium transition-all duration-150 ease-out hover:scale-[1.02] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:scale-100 disabled:active:scale-100 ${
                           active
                             ? 'border-yimory-coral bg-yimory-coral-soft text-yimory-coral shadow-sm'
                             : 'border-yimory-border bg-white text-yimory-ink hover:border-yimory-coral/40 hover:bg-yimory-sand/60'
@@ -91,20 +91,20 @@ export function DynamicFieldsForm({
               <div className="mb-1.5 flex items-baseline justify-between gap-2">
                 <label
                   htmlFor={`field-${field.field_key}`}
-                  className="text-xs font-medium text-yimory-ink"
+                  className="text-sm sm:text-base font-medium text-yimory-ink"
                 >
                   {field.label_th}
                   {field.is_required && <span className="ml-1 text-yimory-coral">*</span>}
                 </label>
                 {field.max_length && field.input_type !== 'select' && (
-                  <span className="text-[11px] text-yimory-muted">
+                  <span className="text-xs text-yimory-muted">
                     {val.length}/{field.max_length}
                   </span>
                 )}
               </div>
 
               {field.input_type === 'select' && Array.isArray(field.options) ? (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2.5">
                   {field.options.map((opt) => {
                     const active = (val || field.default_value || '') === opt.value;
                     return (
@@ -113,7 +113,7 @@ export function DynamicFieldsForm({
                         type="button"
                         disabled={readOnly}
                         onClick={() => onChangeField(field.field_key, opt.value)}
-                        className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all duration-150 ease-out hover:scale-[1.02] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:scale-100 disabled:active:scale-100 ${
+                        className={`rounded-full border px-4 py-2 text-sm sm:text-base font-medium transition-all duration-150 ease-out hover:scale-[1.02] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:scale-100 disabled:active:scale-100 ${
                           active
                             ? 'border-yimory-coral bg-yimory-coral-soft text-yimory-coral shadow-sm'
                             : 'border-yimory-border bg-white text-yimory-ink hover:border-yimory-coral/40 hover:bg-yimory-sand/60'

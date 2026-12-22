@@ -12,7 +12,7 @@ export function StatusBadge({ status }: StatusBadgeProps) {
 
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${meta.badgeClass}`}
+      className={`inline-flex items-center rounded-full border px-3 py-1 text-xs sm:text-sm font-medium ${meta.badgeClass}`}
     >
       {meta.label}
     </span>

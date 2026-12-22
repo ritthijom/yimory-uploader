@@ -205,10 +205,6 @@ export function OrderUploadPage() {
     );
   }, [payload, fieldValues]);
 
-  // อนุญาตให้กดยืนยันได้เมื่อมีรูปอย่างน้อย 1 รูป และกรอกฟิลด์ข้อความที่จำเป็นครบ (หากรูปไม่ครบจะเด้ง Pop-up เตือนก่อน)
-  const canClickSubmit =
-    !readOnly && uploads.length > 0 && missingRequiredFields.length === 0;
-
   const handleChangeVariant = (key: string, value: string) => {
     const next = { ...selectedVariant, [key]: value };
     setSelectedVariant(next);
@@ -266,11 +262,27 @@ export function OrderUploadPage() {
   };
 
   const handleSubmitButtonClick = () => {
-    if (!canClickSubmit) return;
+    setSubmitError(null);
+    if (readOnly || submitting) return;
+
+    if (uploads.length === 0) {
+      setSubmitError('กรุณาอัปโหลดรูปภาพอย่างน้อย 1 รูปก่อนกดยืนยันส่งงานค่ะ');
+      return;
+    }
+
+    if (missingRequiredFields.length > 0) {
+      const names = missingRequiredFields.map((f) => f.label_th).join(', ');
+      setSubmitError(`กรุณากรอกข้อมูลที่จำเป็นให้ครบก่อนส่งงาน: ${names}`);
+      const firstKey = missingRequiredFields[0].field_key;
+      document.getElementById(`field-${firstKey}`)?.focus();
+      return;
+    }
+
     if (missingSlots.length > 0) {
       setShowIncompleteModal(true);
       return;
     }
+
     void performSubmit(false);
   };
 
@@ -348,11 +360,11 @@ export function OrderUploadPage() {
                 <YimoryLogo variant="icon" size="sm" />
               </div>
               <div className="min-w-0">
-                <p className="flex items-center gap-1.5 text-sm font-semibold text-yimory-brown sm:text-base">
+                <p className="flex items-center gap-1.5 text-base font-semibold text-yimory-brown sm:text-lg">
                   <span>สวัสดีคุณ {customerName}</span>
                   <Sparkles className="h-4 w-4 shrink-0 text-yimory-sun" />
                 </p>
-                <p className="mt-0.5 text-xs text-yimory-muted">
+                <p className="mt-0.5 text-sm text-yimory-muted">
                   ยินดีต้อนรับสู่ YIMORY Studio ค่ะ เลือกอัปโหลดรูปและปรับข้อความสำหรับออเดอร์{' '}
                   <strong className="font-medium text-yimory-ink">{order.order_code}</strong> ได้เลยนะคะ
                 </p>
@@ -471,12 +483,12 @@ export function OrderUploadPage() {
             <section>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h1 className="text-lg font-medium text-yimory-ink">{product.name}</h1>
-                <p className="text-xs text-yimory-muted">
+                <h1 className="text-xl font-semibold text-yimory-ink">{product.name}</h1>
+                <p className="text-sm text-yimory-muted">
                   แตะที่แต่ละช่องเพื่ออัปโหลดรูปภาพ • ระบบบันทึกอัตโนมัติทีละช่อง
                 </p>
               </div>
-              <div className="text-right text-xs font-medium text-yimory-ink">
+              <div className="text-right text-sm font-semibold text-yimory-ink">
                 อัปโหลดแล้ว{' '}
                 <span className="text-yimory-coral">
                   {uploadedRequiredCount}/{requiredSlots.length}
@@ -556,7 +568,7 @@ export function OrderUploadPage() {
                   </div>
                 )}
 
-                <div className="mb-3 space-y-1 text-xs text-yimory-muted">
+                <div className="mb-3 space-y-1.5 text-sm text-yimory-muted">
                   {uploads.length === 0 && (
                     <p>• กรุณาอัปโหลดรูปภาพอย่างน้อย 1 รูปก่อนยืนยันส่งงาน</p>
                   )}
@@ -578,23 +590,23 @@ export function OrderUploadPage() {
 
                 <button
                   type="button"
-                  disabled={!canClickSubmit || submitting}
+                  disabled={submitting}
                   onClick={handleSubmitButtonClick}
-                  className="btn-primary w-full py-3 text-sm"
+                  className="btn-primary w-full py-3.5 text-base"
                 >
                   {submitting ? (
                     <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <Loader2 className="h-5 w-5 animate-spin" />
                       กำลังยืนยันการส่งรูป...
                     </>
                   ) : (
                     <>
-                      <Send className="h-4 w-4" />
+                      <Send className="h-5 w-5" />
                       ยืนยันส่งรูปให้ทีม YIMORY
                     </>
                   )}
                 </button>
-                <p className="mt-2.5 text-center text-[11px] text-yimory-muted">
+                <p className="mt-2.5 text-center text-xs sm:text-sm text-yimory-muted">
                   เมื่อกดยืนยันแล้ว ระบบจะล็อกข้อมูลเพื่อให้ทีมออกแบบเริ่มทำแบบให้ทันที
                 </p>
               </div>

@@ -102,9 +102,9 @@ export function SlotGrid({
               >
                 {/* Header ข้อความด้านบนรูปตรงกลาง (เฉพาะ grid_ring ที่ตั้งค่าไว้ใน layout_config) */}
                 {isCenterHero && headerFieldKey && (
-                  <div className="w-full truncate pb-1 text-[10px] font-medium tracking-wide text-yimory-ink sm:text-xs">
+                  <div className="w-full truncate pb-1 text-xs font-semibold tracking-wide text-yimory-ink sm:text-sm">
                     {formattedHeader || (
-                      <span className="font-normal text-yimory-muted/60">ชื่อบนกรอบ</span>
+                      <span className="font-normal text-yimory-muted/70">ชื่อบนกรอบ</span>
                     )}
                   </div>
                 )}
@@ -163,18 +163,18 @@ export function SlotGrid({
                 {isCenterHero && (footerTitleKey || footerDateKey) ? (
                   <div className="w-full pt-1.5 leading-tight">
                     {footerTitleKey && (
-                      <div className="truncate text-[9px] font-medium uppercase tracking-[0.15em] text-yimory-ink sm:text-[11px]">
+                      <div className="truncate text-[11px] font-semibold uppercase tracking-[0.14em] text-yimory-ink sm:text-xs">
                         {footerTitle || 'FIRST YEAR'}
                       </div>
                     )}
                     {footerDateKey && (
-                      <div className="truncate text-[8px] text-yimory-muted sm:text-[10px]">
+                      <div className="truncate text-[10px] text-yimory-muted sm:text-xs">
                         {footerDate || 'DD MMM, YY'}
                       </div>
                     )}
                   </div>
                 ) : (
-                  <div className="mt-1 w-full truncate text-[9px] font-normal tracking-tight text-yimory-muted sm:text-[11px]">
+                  <div className="mt-1 w-full truncate text-[11px] font-medium tracking-tight text-yimory-ink/80 sm:text-xs">
                     {slot.label_display}
                   </div>
                 )}

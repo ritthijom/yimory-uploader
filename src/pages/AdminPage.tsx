@@ -4,6 +4,7 @@ import {
   Copy,
   Download,
   Eye,
+  Link2,
   Loader2,
   LogOut,
   Plus,
@@ -28,12 +29,34 @@ import {
 import { exportOrderAsZip } from '../lib/imageUtils';
 import { getSupabaseClient } from '../lib/supabaseClient';
 import {
+  ORDER_CHANNEL_OPTIONS,
   ORDER_STATUS_META,
   type AdminOrderListItem,
   type OrderChannel,
   type OrderStatus,
   type Product,
 } from '../types/domain';
+
+const LOCAL_LINKS_STORAGE_KEY = 'yimory_admin_order_links_v1';
+
+function loadCachedLinks(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_LINKS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCachedLink(orderCode: string, uploadPath: string): void {
+  try {
+    const current = loadCachedLinks();
+    current[orderCode] = uploadPath;
+    window.localStorage.setItem(LOCAL_LINKS_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 const ALL_STATUSES: OrderStatus[] = [
   'PENDING_UPLOAD',
@@ -70,7 +93,7 @@ export function AdminPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newProductId, setNewProductId] = useState('');
-  const [newChannel, setNewChannel] = useState<OrderChannel>('FACEBOOK');
+  const [newChannel, setNewChannel] = useState<OrderChannel>('FB');
   const [newOrderCode, setNewOrderCode] = useState('');
   const [newCustomerName, setNewCustomerName] = useState('');
   const [newExternalRef, setNewExternalRef] = useState('');
@@ -80,6 +103,8 @@ export function AdminPage() {
     fullUrl: string;
   } | null>(null);
   const [copiedNewLink, setCopiedNewLink] = useState(false);
+  const [copiedRowCode, setCopiedRowCode] = useState<string | null>(null);
+  const [cachedLinks, setCachedLinks] = useState<Record<string, string>>(() => loadCachedLinks());
 
   // Export & Detail drawer state
   const [selectedOrderCode, setSelectedOrderCode] = useState<string | null>(null);
@@ -190,6 +215,8 @@ export function AdminPage() {
       });
 
       const fullUrl = `${window.location.origin}${res.uploadPath}`;
+      saveCachedLink(res.order.order_code, res.uploadPath);
+      setCachedLinks((prev) => ({ ...prev, [res.order.order_code]: res.uploadPath }));
       setCreatedLink({ orderCode: res.order.order_code, fullUrl });
       setNewOrderCode('');
       setNewCustomerName('');
@@ -211,6 +238,21 @@ export function AdminPage() {
       setTimeout(() => setCopiedNewLink(false), 2500);
     } catch {
       window.prompt('คัดลอกลิงก์ส่งให้ลูกค้า:', createdLink.fullUrl);
+    }
+  };
+
+  const handleCopyRowLink = async (order: AdminOrderListItem) => {
+    const path = order.upload_link_path || cachedLinks[order.order_code];
+    if (!path) return;
+    const fullUrl = path.startsWith('http') ? path : `${window.location.origin}${path}`;
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      setCopiedRowCode(order.order_code);
+      setTimeout(() => {
+        setCopiedRowCode((cur) => (cur === order.order_code ? null : cur));
+      }, 2200);
+    } catch {
+      window.prompt(`คัดลอกลิงก์ออเดอร์ ${order.order_code}:`, fullUrl);
     }
   };
 
@@ -460,31 +502,33 @@ export function AdminPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[780px] text-left text-sm">
-                <thead className="border-b border-yimory-border bg-yimory-bg/80 text-xs uppercase tracking-wider text-yimory-muted">
+              <table className="w-full min-w-[900px] text-left text-sm sm:text-base">
+                <thead className="border-b border-yimory-border bg-yimory-bg/80 text-xs sm:text-sm uppercase tracking-wider text-yimory-muted">
                   <tr>
-                    <th className="px-4 py-3 font-medium">ออเดอร์</th>
-                    <th className="px-4 py-3 font-medium">สินค้า</th>
-                    <th className="px-4 py-3 font-medium">ลูกค้า / ช่องทาง</th>
-                    <th className="px-4 py-3 font-medium">รูปภาพ</th>
-                    <th className="px-4 py-3 font-medium">สถานะ</th>
-                    <th className="px-4 py-3 text-right font-medium">จัดการ / Export</th>
+                    <th className="px-4 py-3.5 font-semibold">ออเดอร์</th>
+                    <th className="px-4 py-3.5 font-semibold">สินค้า</th>
+                    <th className="px-4 py-3.5 font-semibold">ลูกค้า / ช่องทาง</th>
+                    <th className="px-4 py-3.5 font-semibold">รูปภาพ</th>
+                    <th className="px-4 py-3.5 font-semibold">สถานะ</th>
+                    <th className="px-4 py-3.5 text-right font-semibold">ลิงก์ / จัดการ / Export</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-yimory-border/70">
                   {orders.map((order) => {
                     const isExporting = exportingCode === order.order_code;
+                    const rowLinkPath = order.upload_link_path || cachedLinks[order.order_code];
+                    const isRowCopied = copiedRowCode === order.order_code;
                     return (
                       <tr key={order.id} className="hover:bg-yimory-bg/40">
-                        <td className="px-4 py-3.5 align-top">
+                        <td className="px-4 py-4 align-top">
                           <button
                             type="button"
                             onClick={() => setSelectedOrderCode(order.order_code)}
-                            className="font-medium text-yimory-ink underline-offset-4 transition hover:text-yimory-coral hover:underline"
+                            className="text-base font-semibold text-yimory-ink underline-offset-4 transition hover:text-yimory-coral hover:underline"
                           >
                             {order.order_code}
                           </button>
-                          <div className="mt-0.5 text-[11px] text-yimory-muted">
+                          <div className="mt-1 text-xs text-yimory-muted">
                             {new Date(order.created_at).toLocaleDateString('th-TH', {
                               day: '2-digit',
                               month: 'short',
@@ -494,28 +538,30 @@ export function AdminPage() {
                             })}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 align-top">
-                          <div className="text-xs font-medium text-yimory-ink">
+                        <td className="px-4 py-4 align-top">
+                          <div className="text-sm font-medium text-yimory-ink">
                             {order.products?.name ?? '-'}
                           </div>
-                          <div className="mt-0.5 text-[11px] text-yimory-muted">
+                          <div className="mt-0.5 text-xs text-yimory-muted">
                             {Object.entries(order.selected_variant ?? {})
                               .map(([, v]) => v)
                               .join(' • ')}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 align-top">
-                          <div className="text-xs font-medium text-yimory-ink">
+                        <td className="px-4 py-4 align-top">
+                          <div className="text-sm font-semibold text-yimory-ink">
                             {order.customer_name || '-'}
                           </div>
-                          <div className="mt-0.5 text-[11px] text-yimory-muted">
-                            {order.channel}
+                          <div className="mt-0.5 text-xs text-yimory-muted">
+                            <span className="inline-flex items-center rounded-md bg-yimory-sand px-1.5 py-0.5 font-medium text-yimory-ink">
+                              {order.channel}
+                            </span>
                             {order.external_ref ? ` • ${order.external_ref}` : ''}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 align-top">
+                        <td className="px-4 py-4 align-top">
                           <span
-                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                            className={`inline-flex items-center rounded-full px-3 py-1 text-sm font-semibold ${
                               order.upload_count >= order.required_slots && order.required_slots > 0
                                 ? 'bg-emerald-50 text-emerald-700'
                                 : 'bg-yimory-sand text-yimory-ink'
@@ -524,8 +570,8 @@ export function AdminPage() {
                             {order.upload_count}/{order.total_slots}
                           </span>
                         </td>
-                        <td className="px-4 py-3.5 align-top">
-                          <div className="flex flex-col gap-1.5">
+                        <td className="px-4 py-4 align-top">
+                          <div className="flex flex-col gap-2">
                             <StatusBadge status={order.status} />
                             <select
                               disabled={updatingStatusCode === order.order_code}
@@ -536,7 +582,7 @@ export function AdminPage() {
                                   e.target.value as OrderStatus,
                                 )
                               }
-                              className="rounded-lg border border-yimory-border bg-white px-2 py-1 text-xs text-yimory-ink focus:border-yimory-coral focus:outline-none"
+                              className="rounded-lg border border-yimory-border bg-white px-2.5 py-1.5 text-sm text-yimory-ink focus:border-yimory-coral focus:outline-none"
                             >
                               {ALL_STATUSES.map((st) => (
                                 <option key={st} value={st}>
@@ -546,30 +592,57 @@ export function AdminPage() {
                             </select>
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 text-right align-top">
-                          <div className="inline-flex items-center justify-end gap-1.5">
+                        <td className="px-4 py-4 text-right align-top">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={!rowLinkPath}
+                              title={
+                                rowLinkPath
+                                  ? 'คัดลอกลิงก์ส่งให้ลูกค้า'
+                                  : 'ออเดอร์เก่าก่อนอัปเดต (ไม่มีลิงก์บันทึกไว้)'
+                              }
+                              onClick={() => void handleCopyRowLink(order)}
+                              className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium transition-all duration-150 hover:scale-[1.02] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-40 ${
+                                isRowCopied
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                  : 'border-yimory-coral/50 bg-yimory-coral-soft text-yimory-coral hover:bg-yimory-coral hover:text-white'
+                              }`}
+                            >
+                              {isRowCopied ? (
+                                <>
+                                  <Check className="h-4 w-4" />
+                                  คัดลอกแล้ว
+                                </>
+                              ) : (
+                                <>
+                                  <Link2 className="h-4 w-4" />
+                                  คัดลอกลิงก์
+                                </>
+                              )}
+                            </button>
                             <button
                               type="button"
                               onClick={() => setSelectedOrderCode(order.order_code)}
-                              className="btn-secondary px-3 py-1.5 text-xs"
+                              className="btn-secondary px-3.5 py-2 text-sm"
                             >
-                              <Eye className="h-3.5 w-3.5" />
+                              <Eye className="h-4 w-4" />
                               ดูรายละเอียด
                             </button>
                             <button
                               type="button"
                               disabled={order.upload_count === 0 || Boolean(exportingCode)}
                               onClick={() => void handleExportZip(order.order_code)}
-                              className="btn-secondary px-3 py-1.5 text-xs"
+                              className="btn-secondary px-3.5 py-2 text-sm"
                             >
                               {isExporting ? (
                                 <>
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-yimory-coral" />
+                                  <Loader2 className="h-4 w-4 animate-spin text-yimory-coral" />
                                   {exportProgress}
                                 </>
                               ) : (
                                 <>
-                                  <Download className="h-3.5 w-3.5" />
+                                  <Download className="h-4 w-4" />
                                   ZIP
                                 </>
                               )}
@@ -660,7 +733,7 @@ export function AdminPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-yimory-ink">
+                  <label className="mb-1.5 block text-sm font-medium text-yimory-ink">
                     ช่องทางสั่งซื้อ
                   </label>
                   <select
@@ -668,14 +741,16 @@ export function AdminPage() {
                     onChange={(e) => setNewChannel(e.target.value as OrderChannel)}
                     className="input-minimal"
                   >
-                    <option value="FACEBOOK">FACEBOOK</option>
-                    <option value="SHOPEE">SHOPEE</option>
-                    <option value="DIRECT">DIRECT</option>
+                    {ORDER_CHANNEL_OPTIONS.map((ch) => (
+                      <option key={ch.value} value={ch.value}>
+                        {ch.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-yimory-ink">
-                    รหัสออเดอร์ (เว้นว่างเพื่อสุ่มอัตโนมัติ)
+                  <label className="mb-1.5 block text-sm font-medium text-yimory-ink">
+                    รหัสออเดอร์ (เว้นว่างสุ่มอัตโนมัติ)
                   </label>
                   <input
                     type="text"

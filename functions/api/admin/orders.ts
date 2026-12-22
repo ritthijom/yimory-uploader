@@ -7,7 +7,15 @@ import {
 import type { Env } from '../../_lib/env';
 import { errorResponse, jsonResponse, parseJsonBody } from '../../_lib/http';
 
-const VALID_CHANNELS = new Set(['FACEBOOK', 'SHOPEE', 'DIRECT']);
+const VALID_CHANNELS = new Set([
+  'FB',
+  'LINE',
+  'SP',
+  'TM',
+  'DIRECT',
+  'FACEBOOK',
+  'SHOPEE',
+]);
 
 interface ProductVariantDef {
   key: string;
@@ -64,6 +72,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       selected_variant,
       field_values,
       customer_note,
+      upload_link_path,
       status,
       submitted_at,
       shipped_at,
@@ -126,7 +135,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 interface CreateOrderBody {
   orderCode?: string;
   productId?: string;
-  channel?: 'FACEBOOK' | 'SHOPEE' | 'DIRECT';
+  channel?: 'FB' | 'LINE' | 'SP' | 'TM' | 'DIRECT' | 'FACEBOOK' | 'SHOPEE';
   externalRef?: string;
   customerName?: string;
   selectedVariant?: Record<string, string>;
@@ -142,9 +151,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return errorResponse('กรุณาเลือกสินค้า (productId)', 400, 'MISSING_PRODUCT');
   }
 
-  const channel = body.channel ?? 'FACEBOOK';
+  const channel = body.channel ?? 'FB';
   if (!VALID_CHANNELS.has(channel)) {
-    return errorResponse('ช่องทางสั่งซื้อไม่ถูกต้อง (FACEBOOK / SHOPEE / DIRECT)', 400, 'INVALID_CHANNEL');
+    return errorResponse('ช่องทางสั่งซื้อไม่ถูกต้อง (FB / LINE / SP / TM / DIRECT)', 400, 'INVALID_CHANNEL');
   }
 
   const [productRes, fieldsRes] = await Promise.all([
@@ -185,12 +194,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const rawToken = generateSecureToken(32);
   const accessTokenHash = await sha256Hex(rawToken);
+  const uploadPath = `/u?order=${encodeURIComponent(orderCode)}&token=${encodeURIComponent(rawToken)}`;
 
   const { data: created, error: insertError } = await auth.supabase
     .from('orders')
     .insert({
       order_code: orderCode,
       access_token_hash: accessTokenHash,
+      upload_link_path: uploadPath,
       channel,
       external_ref: body.externalRef?.trim() || null,
       customer_name: body.customerName?.trim() || null,
@@ -217,11 +228,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return errorResponse('ไม่สามารถสร้างออเดอร์ได้', 500, 'DB_ERROR');
   }
 
-  const uploadPath = `/u?order=${encodeURIComponent(orderCode)}&token=${encodeURIComponent(rawToken)}`;
-
   return jsonResponse(
     {
-      order: sanitizeOrderForCustomer(created),
+      order: {
+        ...sanitizeOrderForCustomer(created),
+        upload_link_path: uploadPath,
+      },
       uploadToken: rawToken,
       uploadPath,
     },
