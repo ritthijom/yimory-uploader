@@ -3,15 +3,18 @@
 @tailwind utilities;
 
 @layer base {
+  :root,
   html {
+    color-scheme: only light;
     font-family: 'Inter', 'Noto Sans Thai', system-ui, -apple-system, sans-serif;
     font-size: 16px;
     -webkit-tap-highlight-color: transparent;
   }
 
   body {
-    background-color: #FCF9F5;
-    color: #5A4032;
+    color-scheme: only light;
+    background-color: #FCF9F5 !important;
+    color: #5A4032 !important;
     line-height: 1.6;
   }
 }

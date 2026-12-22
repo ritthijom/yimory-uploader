@@ -1,6 +1,8 @@
 import type { Session } from '@supabase/supabase-js';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   Eye,
@@ -108,6 +110,7 @@ export function AdminPage() {
 
   // Export & Detail drawer state
   const [selectedOrderCode, setSelectedOrderCode] = useState<string | null>(null);
+  const [expandedMobileIds, setExpandedMobileIds] = useState<Record<string, boolean>>({});
   const [exportingCode, setExportingCode] = useState<string | null>(null);
   const [exportProgress, setExportProgress] = useState<string>('');
   const [updatingStatusCode, setUpdatingStatusCode] = useState<string | null>(null);
@@ -501,8 +504,174 @@ export function AdminPage() {
               ยังไม่มีคำสั่งซื้อในเงื่อนไขที่เลือก
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[900px] text-left text-sm sm:text-base">
+            <>
+              {/* Mobile View: Expandable Order Cards (ไม่ต้องเลื่อนขวา เห็นสถานะ+ปุ่มสำคัญทันที) */}
+              <div className="divide-y divide-yimory-border/80 lg:hidden">
+                {orders.map((order) => {
+                  const isExporting = exportingCode === order.order_code;
+                  const rowLinkPath = order.upload_link_path || cachedLinks[order.order_code];
+                  const isRowCopied = copiedRowCode === order.order_code;
+                  const isExpanded = Boolean(expandedMobileIds[order.id]);
+
+                  return (
+                    <div key={order.id} className="p-4">
+                      {/* ส่วนสำคัญมองเห็นทันที: ชื่อลูกค้า, รหัส, สถานะ, จำนวนรูป */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedOrderCode(order.order_code)}
+                              className="text-base font-semibold text-yimory-ink underline-offset-4 hover:text-yimory-coral hover:underline"
+                            >
+                              {order.order_code}
+                            </button>
+                            <span className="inline-flex items-center rounded-md bg-yimory-sand px-2 py-0.5 text-xs font-semibold text-yimory-ink">
+                              {order.channel}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate text-base font-medium text-yimory-brown">
+                            {order.customer_name || 'ไม่ระบุชื่อลูกค้า'}
+                          </p>
+                        </div>
+
+                        <div className="flex shrink-0 flex-col items-end gap-1.5">
+                          <StatusBadge status={order.status} />
+                          <span
+                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                              order.upload_count >= order.required_slots && order.required_slots > 0
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-yimory-sand text-yimory-ink'
+                            }`}
+                          >
+                            รูป {order.upload_count}/{order.total_slots}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* ปุ่มใช้งานบ่อย (ใหญ่ กดง่าย) */}
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!rowLinkPath}
+                          onClick={() => void handleCopyRowLink(order)}
+                          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border px-3.5 py-2.5 text-sm font-medium transition-all duration-150 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-40 ${
+                            isRowCopied
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                              : 'border-yimory-coral/50 bg-yimory-coral-soft text-yimory-coral'
+                          }`}
+                        >
+                          {isRowCopied ? (
+                            <>
+                              <Check className="h-4 w-4" />
+                              คัดลอกแล้ว
+                            </>
+                          ) : (
+                            <>
+                              <Link2 className="h-4 w-4" />
+                              คัดลอกลิงก์
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedOrderCode(order.order_code)}
+                          className="btn-secondary flex-1 px-3.5 py-2.5 text-sm"
+                        >
+                          <Eye className="h-4 w-4" />
+                          ดูรายละเอียด
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedMobileIds((prev) => ({
+                              ...prev,
+                              [order.id]: !prev[order.id],
+                            }))
+                          }
+                          aria-label={isExpanded ? 'ซ่อนรายละเอียดเพิ่มเติม' : 'ขยายรายละเอียดเพิ่มเติม'}
+                          className="inline-flex items-center justify-center rounded-full border border-yimory-border bg-yimory-bg px-3 py-2.5 text-sm font-medium text-yimory-muted transition active:scale-[0.96]"
+                        >
+                          {isExpanded ? (
+                            <ChevronUp className="h-4 w-4" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+
+                      {/* ส่วน Expand เพิ่มเติม (สินค้า, เปลี่ยนสถานะ, Export ZIP) */}
+                      {isExpanded && (
+                        <div className="mt-3 space-y-3 rounded-xl border border-yimory-border/80 bg-yimory-bg/70 p-3.5 text-sm">
+                          <div>
+                            <p className="font-medium text-yimory-ink">
+                              {order.products?.name ?? '-'}
+                            </p>
+                            <p className="mt-0.5 text-xs text-yimory-muted">
+                              {Object.entries(order.selected_variant ?? {})
+                                .map(([, v]) => v)
+                                .join(' • ')}
+                              {order.external_ref ? ` • Ref: ${order.external_ref}` : ''}
+                            </p>
+                            <p className="mt-0.5 text-xs text-yimory-muted">
+                              สร้างเมื่อ{' '}
+                              {new Date(order.created_at).toLocaleDateString('th-TH', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: '2-digit',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </p>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <select
+                              disabled={updatingStatusCode === order.order_code}
+                              value={order.status}
+                              onChange={(e) =>
+                                void handleStatusChange(
+                                  order.order_code,
+                                  e.target.value as OrderStatus,
+                                )
+                              }
+                              className="input-minimal bg-white py-2.5 text-sm"
+                            >
+                              {ALL_STATUSES.map((st) => (
+                                <option key={st} value={st}>
+                                  {ORDER_STATUS_META[st].label}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={order.upload_count === 0 || Boolean(exportingCode)}
+                              onClick={() => void handleExportZip(order.order_code)}
+                              className="btn-primary w-full py-2.5 text-sm"
+                            >
+                              {isExporting ? (
+                                <>
+                                  <Loader2 className="h-4 w-4 animate-spin" />
+                                  {exportProgress}
+                                </>
+                              ) : (
+                                <>
+                                  <Download className="h-4 w-4" />
+                                  Export ZIP ({order.upload_count} รูป)
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop View: Full Table */}
+              <div className="hidden overflow-x-auto lg:block">
+                <table className="w-full min-w-[900px] text-left text-sm sm:text-base">
                 <thead className="border-b border-yimory-border bg-yimory-bg/80 text-xs sm:text-sm uppercase tracking-wider text-yimory-muted">
                   <tr>
                     <th className="px-4 py-3.5 font-semibold">ออเดอร์</th>
@@ -654,7 +823,8 @@ export function AdminPage() {
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
           </div>
         </ScrollReveal>
