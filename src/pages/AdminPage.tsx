@@ -598,6 +598,17 @@ export function AdminPage() {
           onClose={() => setSelectedOrderCode(null)}
           onStatusChange={handleStatusChange}
           onExportZip={handleExportZip}
+          onDeleted={(deletedCode, mode) => {
+            if (mode === 'full') {
+              setOrders((prev) => prev.filter((o) => o.order_code !== deletedCode));
+            } else {
+              setOrders((prev) =>
+                prev.map((o) =>
+                  o.order_code === deletedCode ? { ...o, upload_count: 0 } : o,
+                ),
+              );
+            }
+          }}
         />
       )}
 

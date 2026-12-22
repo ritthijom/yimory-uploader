@@ -1,7 +1,7 @@
 import { authenticateAdminRequest, sanitizeOrderForCustomer } from '../../../_lib/auth';
 import type { Env } from '../../../_lib/env';
 import { errorResponse, jsonResponse, parseJsonBody } from '../../../_lib/http';
-import { createPresignedGetUrl } from '../../../_lib/r2';
+import { createPresignedGetUrl, deleteR2Object } from '../../../_lib/r2';
 
 const VALID_STATUSES = new Set([
   'PENDING_UPLOAD',
@@ -130,5 +130,82 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
 
   return jsonResponse({
     order: sanitizeOrderForCustomer(updated),
+  });
+};
+
+export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
+  const auth = await authenticateAdminRequest(request, env);
+  if (!auth.ok) return auth.response;
+
+  const orderCode = String(params.orderCode ?? '').trim();
+  const url = new URL(request.url);
+  const mode = url.searchParams.get('mode') === 'files_only' ? 'files_only' : 'full';
+
+  const { data: order, error: findError } = await auth.supabase
+    .from('orders')
+    .select('id, order_code')
+    .eq('order_code', orderCode)
+    .maybeSingle();
+
+  if (findError) {
+    return errorResponse('ไม่สามารถค้นหาออเดอร์ที่ต้องการลบได้', 500, 'DB_ERROR');
+  }
+
+  if (!order) {
+    return errorResponse('ไม่พบคำสั่งซื้อนี้', 404, 'ORDER_NOT_FOUND');
+  }
+
+  // รวบรวม R2 keys ทั้งหมด (ต้นฉบับ + thumbnail + ดราฟต์) เพื่อลบคืนพื้นที่ R2
+  const [uploadsRes, proofsRes] = await Promise.all([
+    auth.supabase
+      .from('order_uploads')
+      .select('original_key, thumb_key')
+      .eq('order_id', order.id),
+    auth.supabase
+      .from('order_proofs')
+      .select('proof_key')
+      .eq('order_id', order.id),
+  ]);
+
+  const keysToDelete: string[] = [];
+  for (const u of uploadsRes.data ?? []) {
+    if (u.original_key) keysToDelete.push(u.original_key);
+    if (u.thumb_key) keysToDelete.push(u.thumb_key);
+  }
+  for (const p of proofsRes.data ?? []) {
+    if (p.proof_key) keysToDelete.push(p.proof_key);
+  }
+
+  if (keysToDelete.length > 0) {
+    await Promise.allSettled(keysToDelete.map((key) => deleteR2Object(env, key)));
+  }
+
+  if (mode === 'files_only') {
+    await Promise.all([
+      auth.supabase.from('order_uploads').delete().eq('order_id', order.id),
+      auth.supabase.from('order_proofs').delete().eq('order_id', order.id),
+    ]);
+    return jsonResponse({
+      deleted: true,
+      mode: 'files_only',
+      orderCode: order.order_code,
+      deletedR2ObjectsCount: keysToDelete.length,
+    });
+  }
+
+  const { error: deleteOrderError } = await auth.supabase
+    .from('orders')
+    .delete()
+    .eq('id', order.id);
+
+  if (deleteOrderError) {
+    return errorResponse('ลบไฟล์แล้วแต่ไม่สามารถลบแถวออเดอร์ออกจากฐานข้อมูลได้', 500, 'DB_ERROR');
+  }
+
+  return jsonResponse({
+    deleted: true,
+    mode: 'full',
+    orderCode: order.order_code,
+    deletedR2ObjectsCount: keysToDelete.length,
   });
 };

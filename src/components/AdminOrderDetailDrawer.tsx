@@ -4,12 +4,14 @@ import {
   Copy,
   Download,
   Loader2,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   confirmAdminProofUpload,
+  deleteAdminOrder,
   fetchAdminOrderDetail,
   requestAdminProofUploadUrl,
 } from '../lib/api';
@@ -46,6 +48,7 @@ interface AdminOrderDetailDrawerProps {
   onClose: () => void;
   onStatusChange: (orderCode: string, nextStatus: OrderStatus) => Promise<void>;
   onExportZip: (orderCode: string) => Promise<void>;
+  onDeleted: (orderCode: string, mode: 'files_only' | 'full') => void;
 }
 
 export function AdminOrderDetailDrawer({
@@ -57,6 +60,7 @@ export function AdminOrderDetailDrawer({
   onClose,
   onStatusChange,
   onExportZip,
+  onDeleted,
 }: AdminOrderDetailDrawerProps) {
   const [detail, setDetail] = useState<CustomerOrderPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -68,6 +72,11 @@ export function AdminOrderDetailDrawer({
   const [applyWatermark, setApplyWatermark] = useState(true);
   const [uploadingProof, setUploadingProof] = useState(false);
   const [proofError, setProofError] = useState<string | null>(null);
+
+  // Admin delete state (R2 cleanup / full order delete)
+  const [deleteModeConfirm, setDeleteModeConfirm] = useState<'files_only' | 'full' | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -178,6 +187,28 @@ export function AdminOrderDetailDrawer({
     } finally {
       setUploadingProof(false);
       if (proofInputRef.current) proofInputRef.current.value = '';
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteModeConfirm) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteAdminOrder(jwt, orderCode, deleteModeConfirm);
+      if (deleteModeConfirm === 'files_only') {
+        setDetail((prev) => (prev ? { ...prev, uploads: [], proofs: [] } : prev));
+        setDeleteModeConfirm(null);
+        onDeleted(orderCode, 'files_only');
+      } else {
+        setDeleteModeConfirm(null);
+        onDeleted(orderCode, 'full');
+        onClose();
+      }
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'ไม่สามารถลบข้อมูลได้');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -536,6 +567,85 @@ export function AdminOrderDetailDrawer({
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Danger Zone: ล้างไฟล์รูปคืนพื้นที่ R2 / ลบออเดอร์ */}
+              <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-4">
+                <h3 className="text-xs font-medium uppercase tracking-wider text-rose-800">
+                  จัดการพื้นที่จัดเก็บ (Cloudflare R2) และลบออเดอร์
+                </h3>
+                <p className="mt-1 text-[11px] leading-relaxed text-rose-900/80">
+                  เมื่อส่งมอบงานและ Export ZIP เรียบร้อยแล้ว แอดมินสามารถลบไฟล์รูปออกจาก R2 เพื่อคืนพื้นที่ได้ทันที
+                  (หากไม่ลบ ระบบจะลบอัตโนมัติหลัง 60 วัน)
+                </p>
+
+                {deleteError && (
+                  <div className="mt-2.5 rounded-xl border border-rose-300 bg-white px-3 py-2 text-xs text-rose-700">
+                    {deleteError}
+                  </div>
+                )}
+
+                {!deleteModeConfirm ? (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={
+                        deleting ||
+                        (detail.uploads.length === 0 && (detail.proofs ?? []).length === 0)
+                      }
+                      onClick={() => setDeleteModeConfirm('files_only')}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-white px-3.5 py-1.5 text-xs font-medium text-amber-900 transition hover:scale-[1.02] hover:bg-amber-50 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      ล้างเฉพาะไฟล์รูปบน R2 (เก็บประวัติออเดอร์)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={() => setDeleteModeConfirm('full')}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:scale-[1.02] hover:bg-rose-700 active:scale-[0.96] disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      ลบออเดอร์นี้ทั้งหมด
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mt-3 rounded-xl border border-rose-300 bg-white p-3 text-xs">
+                    <p className="font-medium text-rose-900">
+                      {deleteModeConfirm === 'files_only'
+                        ? `ยืนยันล้างไฟล์รูปและดราฟต์ทั้งหมดของ ${orderCode} ออกจาก Cloudflare R2?`
+                        : `ยืนยันลบออเดอร์ ${orderCode} พร้อมไฟล์รูปทั้งหมดถาวร?`}
+                    </p>
+                    <p className="mt-1 text-[11px] text-yimory-muted">
+                      การลบนี้ไม่สามารถกู้คืนได้ กรุณาตรวจสอบว่าได้ Export ZIP เก็บไว้แล้ว
+                    </p>
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={() => setDeleteModeConfirm(null)}
+                        className="btn-secondary px-3 py-1.5 text-xs"
+                      >
+                        ยกเลิก
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={() => void handleConfirmDelete()}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-rose-700 active:scale-[0.96] disabled:opacity-50"
+                      >
+                        {deleting ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            กำลังลบ...
+                          </>
+                        ) : (
+                          'ยืนยันลบถาวร'
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -250,6 +250,25 @@ export function patchAdminOrder(
   });
 }
 
+export function deleteAdminOrder(
+  jwt: string,
+  orderCode: string,
+  mode: 'files_only' | 'full' = 'full',
+): Promise<{
+  deleted: boolean;
+  mode: 'files_only' | 'full';
+  orderCode: string;
+  deletedR2ObjectsCount: number;
+}> {
+  return requestJson(
+    `/api/admin/orders/${encodeURIComponent(orderCode)}?mode=${mode}`,
+    {
+      method: 'DELETE',
+      headers: adminHeaders(jwt),
+    },
+  );
+}
+
 export function fetchAdminExportUrls(
   jwt: string,
   orderCode: string,
