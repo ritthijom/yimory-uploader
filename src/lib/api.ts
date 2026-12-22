@@ -1,0 +1,283 @@
+import type {
+  AdminOrderListItem,
+  CustomerOrderPayload,
+  ExportUrlsResponse,
+  Order,
+  OrderChannel,
+  OrderProof,
+  OrderStatus,
+  OrderUpload,
+  Product,
+} from '../types/domain';
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  details?: unknown;
+
+  constructor(message: string, status: number, code?: string, details?: unknown) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(url, init);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(
+      data.error || `เกิดข้อผิดพลาด (HTTP ${res.status})`,
+      res.status,
+      data.code,
+      data.details,
+    );
+  }
+  return data as T;
+}
+
+// ============================================================
+// Customer API (ใช้ header x-order-token)
+// ============================================================
+function customerHeaders(token: string, hasBody = false): Record<string, string> {
+  return {
+    'x-order-token': token,
+    ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+  };
+}
+
+export function fetchCustomerOrder(orderCode: string, token: string): Promise<CustomerOrderPayload> {
+  return requestJson<CustomerOrderPayload>(`/api/orders/${encodeURIComponent(orderCode)}`, {
+    method: 'GET',
+    headers: customerHeaders(token),
+  });
+}
+
+export function patchCustomerOrder(
+  orderCode: string,
+  token: string,
+  payload: {
+    selected_variant?: Record<string, string>;
+    field_values?: Record<string, string>;
+    customer_note?: string | null;
+  },
+): Promise<{ order: Order }> {
+  return requestJson<{ order: Order }>(`/api/orders/${encodeURIComponent(orderCode)}`, {
+    method: 'PATCH',
+    headers: customerHeaders(token, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function requestUploadPresignedUrls(
+  orderCode: string,
+  token: string,
+  payload: {
+    slotId: string;
+    mimeType: string;
+    fileSizeBytes: number;
+    thumbMimeType: string;
+    thumbSizeBytes: number;
+  },
+): Promise<{
+  slotId: string;
+  originalKey: string;
+  thumbKey: string;
+  originalUploadUrl: string;
+  thumbUploadUrl: string;
+  expiresInSeconds: number;
+}> {
+  return requestJson(`/api/orders/${encodeURIComponent(orderCode)}/upload-url`, {
+    method: 'POST',
+    headers: customerHeaders(token, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function confirmSlotUpload(
+  orderCode: string,
+  token: string,
+  payload: {
+    slotId: string;
+    originalKey: string;
+    thumbKey: string;
+    originalFilename: string;
+    fileHash: string;
+    mimeType: string;
+    width: number;
+    height: number;
+  },
+): Promise<{ upload: OrderUpload }> {
+  return requestJson(`/api/orders/${encodeURIComponent(orderCode)}/upload-confirm`, {
+    method: 'POST',
+    headers: customerHeaders(token, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function swapOrderSlots(
+  orderCode: string,
+  token: string,
+  slotAId: string,
+  slotBId: string,
+): Promise<{ uploads: OrderUpload[] }> {
+  return requestJson(`/api/orders/${encodeURIComponent(orderCode)}/swap`, {
+    method: 'POST',
+    headers: customerHeaders(token, true),
+    body: JSON.stringify({ slotAId, slotBId }),
+  });
+}
+
+export function deleteSlotUpload(
+  orderCode: string,
+  token: string,
+  slotId: string,
+): Promise<{ deleted: boolean; slotId: string }> {
+  return requestJson(
+    `/api/orders/${encodeURIComponent(orderCode)}/upload-delete?slotId=${encodeURIComponent(slotId)}`,
+    {
+      method: 'DELETE',
+      headers: customerHeaders(token),
+    },
+  );
+}
+
+export function submitCustomerOrder(
+  orderCode: string,
+  token: string,
+): Promise<{ order: Order }> {
+  return requestJson(`/api/orders/${encodeURIComponent(orderCode)}/submit`, {
+    method: 'POST',
+    headers: customerHeaders(token),
+  });
+}
+
+export function respondToOrderProof(
+  orderCode: string,
+  token: string,
+  payload: {
+    proofId: string;
+    decision: 'APPROVED' | 'REVISION';
+    feedback?: string;
+  },
+): Promise<{ proof: OrderProof; order: Order }> {
+  return requestJson(`/api/orders/${encodeURIComponent(orderCode)}/proof-respond`, {
+    method: 'POST',
+    headers: customerHeaders(token, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+// ============================================================
+// Admin API (ใช้ Authorization: Bearer <Supabase JWT>)
+// ============================================================
+function adminHeaders(jwt: string, hasBody = false): Record<string, string> {
+  return {
+    Authorization: `Bearer ${jwt}`,
+    ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+  };
+}
+
+export function fetchAdminProducts(jwt: string): Promise<{ products: Product[] }> {
+  return requestJson('/api/admin/products', {
+    method: 'GET',
+    headers: adminHeaders(jwt),
+  });
+}
+
+export function fetchAdminOrders(
+  jwt: string,
+  params?: { status?: string; q?: string },
+): Promise<{ admin: { email: string; display_name: string | null }; orders: AdminOrderListItem[] }> {
+  const sp = new URLSearchParams();
+  if (params?.status && params.status !== 'ALL') sp.set('status', params.status);
+  if (params?.q?.trim()) sp.set('q', params.q.trim());
+  const qs = sp.toString() ? `?${sp.toString()}` : '';
+  return requestJson(`/api/admin/orders${qs}`, {
+    method: 'GET',
+    headers: adminHeaders(jwt),
+  });
+}
+
+export function createAdminOrder(
+  jwt: string,
+  payload: {
+    orderCode?: string;
+    productId: string;
+    channel: OrderChannel;
+    externalRef?: string;
+    customerName?: string;
+    customerNote?: string;
+  },
+): Promise<{ order: Order; uploadToken: string; uploadPath: string }> {
+  return requestJson('/api/admin/orders', {
+    method: 'POST',
+    headers: adminHeaders(jwt, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchAdminOrderDetail(
+  jwt: string,
+  orderCode: string,
+): Promise<CustomerOrderPayload> {
+  return requestJson<CustomerOrderPayload>(
+    `/api/admin/orders/${encodeURIComponent(orderCode)}`,
+    {
+      method: 'GET',
+      headers: adminHeaders(jwt),
+    },
+  );
+}
+
+export function patchAdminOrder(
+  jwt: string,
+  orderCode: string,
+  payload: {
+    status?: OrderStatus;
+    customer_name?: string | null;
+    external_ref?: string | null;
+    customer_note?: string | null;
+  },
+): Promise<{ order: Order }> {
+  return requestJson(`/api/admin/orders/${encodeURIComponent(orderCode)}`, {
+    method: 'PATCH',
+    headers: adminHeaders(jwt, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchAdminExportUrls(
+  jwt: string,
+  orderCode: string,
+): Promise<ExportUrlsResponse> {
+  return requestJson(`/api/admin/orders/${encodeURIComponent(orderCode)}/export-urls`, {
+    method: 'GET',
+    headers: adminHeaders(jwt),
+  });
+}
+
+export function requestAdminProofUploadUrl(
+  jwt: string,
+  orderCode: string,
+  payload: { mimeType: string; fileSizeBytes: number },
+): Promise<{ version: number; proofKey: string; uploadUrl: string; expiresInSeconds: number }> {
+  return requestJson(`/api/admin/orders/${encodeURIComponent(orderCode)}/proof-url`, {
+    method: 'POST',
+    headers: adminHeaders(jwt, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function confirmAdminProofUpload(
+  jwt: string,
+  orderCode: string,
+  payload: { version: number; proofKey: string },
+): Promise<{ proof: OrderProof; order: Order }> {
+  return requestJson(`/api/admin/orders/${encodeURIComponent(orderCode)}/proof-confirm`, {
+    method: 'POST',
+    headers: adminHeaders(jwt, true),
+    body: JSON.stringify(payload),
+  });
+}

@@ -1,0 +1,134 @@
+import { authenticateAdminRequest, sanitizeOrderForCustomer } from '../../../_lib/auth';
+import type { Env } from '../../../_lib/env';
+import { errorResponse, jsonResponse, parseJsonBody } from '../../../_lib/http';
+import { createPresignedGetUrl } from '../../../_lib/r2';
+
+const VALID_STATUSES = new Set([
+  'PENDING_UPLOAD',
+  'SUBMITTED',
+  'DRAFTING',
+  'WAITING_APPROVAL',
+  'APPROVED',
+  'PRINTING',
+  'SHIPPED',
+  'CANCELLED',
+]);
+
+export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
+  const auth = await authenticateAdminRequest(request, env);
+  if (!auth.ok) return auth.response;
+
+  const orderCode = String(params.orderCode ?? '').trim();
+  const { data: order, error } = await auth.supabase
+    .from('orders')
+    .select('*')
+    .eq('order_code', orderCode)
+    .maybeSingle();
+
+  if (error || !order) {
+    return errorResponse('ไม่พบคำสั่งซื้อนี้', 404, 'ORDER_NOT_FOUND');
+  }
+
+  const [productRes, slotsRes, fieldsRes, uploadsRes, proofsRes] = await Promise.all([
+    auth.supabase.from('products').select('*').eq('id', order.product_id).single(),
+    auth.supabase
+      .from('product_slots')
+      .select('*')
+      .eq('product_id', order.product_id)
+      .order('sort_order', { ascending: true }),
+    auth.supabase
+      .from('product_fields')
+      .select('*')
+      .eq('product_id', order.product_id)
+      .order('sort_order', { ascending: true }),
+    auth.supabase
+      .from('order_uploads')
+      .select('*')
+      .eq('order_id', order.id)
+      .order('uploaded_at', { ascending: true }),
+    auth.supabase
+      .from('order_proofs')
+      .select('*')
+      .eq('order_id', order.id)
+      .order('version', { ascending: false }),
+  ]);
+
+  const [uploadsWithUrls, proofsWithUrls] = await Promise.all([
+    Promise.all(
+      (uploadsRes.data ?? []).map(async (u) => ({
+        ...u,
+        thumb_url: await createPresignedGetUrl(env, u.thumb_key, 1800),
+      })),
+    ),
+    Promise.all(
+      (proofsRes.data ?? []).map(async (p) => ({
+        ...p,
+        proof_url: await createPresignedGetUrl(env, p.proof_key, 1800),
+      })),
+    ),
+  ]);
+
+  return jsonResponse({
+    order: sanitizeOrderForCustomer(order),
+    product: productRes.data,
+    slots: slotsRes.data ?? [],
+    fields: fieldsRes.data ?? [],
+    uploads: uploadsWithUrls,
+    proofs: proofsWithUrls,
+  });
+};
+
+interface PatchAdminOrderBody {
+  status?: string;
+  customer_name?: string | null;
+  external_ref?: string | null;
+  customer_note?: string | null;
+}
+
+export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
+  const auth = await authenticateAdminRequest(request, env);
+  if (!auth.ok) return auth.response;
+
+  const orderCode = String(params.orderCode ?? '').trim();
+  const body = await parseJsonBody<PatchAdminOrderBody>(request);
+  if (!body) {
+    return errorResponse('รูปแบบข้อมูลไม่ถูกต้อง', 400, 'INVALID_JSON');
+  }
+
+  const updates: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+
+  if (body.status !== undefined) {
+    if (!VALID_STATUSES.has(body.status)) {
+      return errorResponse('สถานะออเดอร์ไม่ถูกต้อง', 400, 'INVALID_STATUS');
+    }
+    updates.status = body.status;
+    if (body.status === 'SHIPPED') {
+      updates.shipped_at = new Date().toISOString();
+    }
+  }
+
+  if (body.customer_name !== undefined) updates.customer_name = body.customer_name;
+  if (body.external_ref !== undefined) updates.external_ref = body.external_ref;
+  if (body.customer_note !== undefined) updates.customer_note = body.customer_note;
+
+  const { data: updated, error } = await auth.supabase
+    .from('orders')
+    .update(updates)
+    .eq('order_code', orderCode)
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    return errorResponse('ไม่สามารถอัปเดตสถานะออเดอร์ได้', 500, 'DB_ERROR');
+  }
+
+  if (!updated) {
+    return errorResponse('ไม่พบคำสั่งซื้อนี้', 404, 'ORDER_NOT_FOUND');
+  }
+
+  return jsonResponse({
+    order: sanitizeOrderForCustomer(updated),
+  });
+};

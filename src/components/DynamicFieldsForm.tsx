@@ -1,0 +1,156 @@
+import { Check, Loader2 } from 'lucide-react';
+import type { Product, ProductField } from '../types/domain';
+
+interface DynamicFieldsFormProps {
+  product: Product;
+  fields: ProductField[];
+  selectedVariant: Record<string, string>;
+  fieldValues: Record<string, string>;
+  readOnly: boolean;
+  saveState: 'idle' | 'saving' | 'saved' | 'error';
+  onChangeVariant: (key: string, value: string) => void;
+  onChangeField: (key: string, value: string) => void;
+}
+
+export function DynamicFieldsForm({
+  product,
+  fields,
+  selectedVariant,
+  fieldValues,
+  readOnly,
+  saveState,
+  onChangeVariant,
+  onChangeField,
+}: DynamicFieldsFormProps) {
+  return (
+    <div className="space-y-5">
+      {/* Auto-save status header */}
+      <div className="flex items-center justify-between">
+        <h2 className="text-base font-medium text-yimory-ink">รายละเอียดกรอบและข้อความ</h2>
+        <div className="text-xs text-yimory-muted">
+          {saveState === 'saving' && (
+            <span className="inline-flex items-center gap-1.5">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-yimory-coral" />
+              กำลังบันทึก...
+            </span>
+          )}
+          {saveState === 'saved' && (
+            <span className="inline-flex items-center gap-1 text-emerald-700">
+              <Check className="h-3.5 w-3.5" />
+              บันทึกอัตโนมัติแล้ว
+            </span>
+          )}
+          {saveState === 'error' && (
+            <span className="text-rose-600">บันทึกไม่สำเร็จ กรุณาลองใหม่</span>
+          )}
+        </div>
+      </div>
+
+      {/* Product Variants (ขนาด / ประเภทกรอบ / สีกรอบ) */}
+      {product.variants && product.variants.length > 0 && (
+        <div className="space-y-4 rounded-2xl border border-yimory-border/80 bg-yimory-bg/50 p-4">
+          {product.variants.map((variant) => {
+            const currentValue = selectedVariant[variant.key] ?? variant.default ?? '';
+            return (
+              <div key={variant.key}>
+                <label className="mb-2 block text-xs font-medium text-yimory-ink">
+                  {variant.label}
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {variant.options.map((opt) => {
+                    const active = currentValue === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() => onChangeVariant(variant.key, opt.value)}
+                        className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                          active
+                            ? 'border-yimory-coral bg-yimory-coral-soft text-yimory-coral'
+                            : 'border-yimory-border bg-white text-yimory-ink hover:bg-yimory-sand/60'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Dynamic Product Fields */}
+      <div className="space-y-4">
+        {fields.map((field) => {
+          const val = fieldValues[field.field_key] ?? '';
+          return (
+            <div key={field.id}>
+              <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                <label
+                  htmlFor={`field-${field.field_key}`}
+                  className="text-xs font-medium text-yimory-ink"
+                >
+                  {field.label_th}
+                  {field.is_required && <span className="ml-1 text-yimory-coral">*</span>}
+                </label>
+                {field.max_length && field.input_type !== 'select' && (
+                  <span className="text-[11px] text-yimory-muted">
+                    {val.length}/{field.max_length}
+                  </span>
+                )}
+              </div>
+
+              {field.input_type === 'select' && Array.isArray(field.options) ? (
+                <div className="flex flex-wrap gap-2">
+                  {field.options.map((opt) => {
+                    const active = (val || field.default_value || '') === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() => onChangeField(field.field_key, opt.value)}
+                        className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                          active
+                            ? 'border-yimory-coral bg-yimory-coral-soft text-yimory-coral'
+                            : 'border-yimory-border bg-white text-yimory-ink hover:bg-yimory-sand/60'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : field.input_type === 'textarea' ? (
+                <textarea
+                  id={`field-${field.field_key}`}
+                  rows={3}
+                  disabled={readOnly}
+                  maxLength={field.max_length ?? undefined}
+                  value={val}
+                  onChange={(e) => onChangeField(field.field_key, e.target.value)}
+                  placeholder="ระบุข้อความเพิ่มเติม (ถ้ามี)"
+                  className="input-minimal resize-none"
+                />
+              ) : (
+                <input
+                  id={`field-${field.field_key}`}
+                  type="text"
+                  disabled={readOnly}
+                  maxLength={field.max_length ?? undefined}
+                  value={val}
+                  onChange={(e) => onChangeField(field.field_key, e.target.value)}
+                  placeholder={field.default_value ?? ''}
+                  className="input-minimal"
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

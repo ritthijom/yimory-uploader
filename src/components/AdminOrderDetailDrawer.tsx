@@ -1,0 +1,546 @@
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Download,
+  Loader2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  confirmAdminProofUpload,
+  fetchAdminOrderDetail,
+  requestAdminProofUploadUrl,
+} from '../lib/api';
+import {
+  createWatermarkedProofBlob,
+  LOW_RES_THRESHOLD_PX,
+  uploadBlobToPresignedUrl,
+} from '../lib/imageUtils';
+import {
+  ORDER_STATUS_META,
+  type CustomerOrderPayload,
+  type OrderStatus,
+} from '../types/domain';
+import { SlotGrid } from './SlotGrid';
+import { StatusBadge } from './StatusBadge';
+
+const ALL_STATUSES: OrderStatus[] = [
+  'PENDING_UPLOAD',
+  'SUBMITTED',
+  'DRAFTING',
+  'WAITING_APPROVAL',
+  'APPROVED',
+  'PRINTING',
+  'SHIPPED',
+  'CANCELLED',
+];
+
+interface AdminOrderDetailDrawerProps {
+  jwt: string;
+  orderCode: string;
+  exporting: boolean;
+  exportProgress: string;
+  updatingStatus: boolean;
+  onClose: () => void;
+  onStatusChange: (orderCode: string, nextStatus: OrderStatus) => Promise<void>;
+  onExportZip: (orderCode: string) => Promise<void>;
+}
+
+export function AdminOrderDetailDrawer({
+  jwt,
+  orderCode,
+  exporting,
+  exportProgress,
+  updatingStatus,
+  onClose,
+  onStatusChange,
+  onExportZip,
+}: AdminOrderDetailDrawerProps) {
+  const [detail, setDetail] = useState<CustomerOrderPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [copiedSummary, setCopiedSummary] = useState(false);
+
+  // Phase 2: Proof upload state
+  const proofInputRef = useRef<HTMLInputElement | null>(null);
+  const [applyWatermark, setApplyWatermark] = useState(true);
+  const [uploadingProof, setUploadingProof] = useState(false);
+  const [proofError, setProofError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
+    fetchAdminOrderDetail(jwt, orderCode)
+      .then((data) => {
+        if (!cancelled) setDetail(data);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'ไม่สามารถโหลดรายละเอียดออเดอร์ได้');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [jwt, orderCode]);
+
+  const uploadsBySlotId = useMemo(
+    () => new Map((detail?.uploads ?? []).map((u) => [u.slot_id, u])),
+    [detail],
+  );
+
+  const duplicateHashes = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const u of detail?.uploads ?? []) {
+      counts.set(u.file_hash, (counts.get(u.file_hash) ?? 0) + 1);
+    }
+    const dups = new Set<string>();
+    for (const [hash, count] of counts.entries()) {
+      if (count > 1) dups.add(hash);
+    }
+    return dups;
+  }, [detail]);
+
+  const handleCopyTextForDesigner = async () => {
+    if (!detail) return;
+    const { order, product, fields } = detail;
+    const lines: string[] = [
+      `Order: ${order.order_code} (${product.name})`,
+    ];
+
+    for (const v of product.variants ?? []) {
+      const val = order.selected_variant?.[v.key];
+      const opt = v.options?.find((o) => o.value === val);
+      lines.push(`${v.label}: ${opt?.label ?? val ?? '-'}`);
+    }
+
+    for (const f of fields) {
+      const val = (order.field_values?.[f.field_key] ?? '').trim();
+      if (val) lines.push(`${f.label_th}: ${val}`);
+    }
+
+    const text = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedSummary(true);
+      setTimeout(() => setCopiedSummary(false), 2500);
+    } catch {
+      window.prompt('คัดลอกข้อมูลสำหรับทีมออกแบบ:', text);
+    }
+  };
+
+  const handleUploadProof = async (file: File | undefined) => {
+    if (!file) return;
+    setProofError(null);
+    setUploadingProof(true);
+    try {
+      let uploadBlob: Blob = file;
+      let mimeType = file.type || 'image/jpeg';
+
+      if (applyWatermark) {
+        const watermarked = await createWatermarkedProofBlob(file);
+        uploadBlob = watermarked.blob;
+        mimeType = watermarked.mimeType;
+      }
+
+      const presigned = await requestAdminProofUploadUrl(jwt, orderCode, {
+        mimeType,
+        fileSizeBytes: uploadBlob.size,
+      });
+
+      await uploadBlobToPresignedUrl(presigned.uploadUrl, uploadBlob, mimeType);
+
+      const { proof, order } = await confirmAdminProofUpload(jwt, orderCode, {
+        version: presigned.version,
+        proofKey: presigned.proofKey,
+      });
+
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              order,
+              proofs: [proof, ...(prev.proofs ?? [])],
+            }
+          : prev,
+      );
+      await onStatusChange(orderCode, 'WAITING_APPROVAL');
+    } catch (err) {
+      setProofError(err instanceof Error ? err.message : 'อัปโหลดดราฟต์ไม่สำเร็จ');
+    } finally {
+      setUploadingProof(false);
+      if (proofInputRef.current) proofInputRef.current.value = '';
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-yimory-ink/40 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      <div
+        className="flex h-full w-full max-w-2xl flex-col bg-yimory-bg shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Drawer Header */}
+        <div className="flex items-center justify-between border-b border-yimory-border bg-white px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-base font-medium text-yimory-ink">{orderCode}</h2>
+            {detail && <StatusBadge status={detail.order.status} />}
+          </div>
+          <div className="flex items-center gap-2">
+            {detail && (
+              <button
+                type="button"
+                disabled={detail.uploads.length === 0 || exporting}
+                onClick={() => void onExportZip(orderCode)}
+                className="btn-primary px-4 py-1.5 text-xs"
+              >
+                {exporting ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    {exportProgress}
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-3.5 w-3.5" />
+                    Export ZIP
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-full p-1.5 text-yimory-muted transition hover:bg-yimory-sand hover:text-yimory-ink"
+              aria-label="ปิด"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Drawer Body */}
+        <div className="flex-1 overflow-y-auto p-5">
+          {loading ? (
+            <div className="flex items-center justify-center gap-2 py-20 text-sm text-yimory-muted">
+              <Loader2 className="h-5 w-5 animate-spin text-yimory-coral" />
+              กำลังโหลดรายละเอียดออเดอร์และพรีวิวรูปภาพ...
+            </div>
+          ) : error || !detail ? (
+            <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+              {error || 'ไม่พบข้อมูลออเดอร์'}
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Order Meta + Status Control */}
+              <div className="card-minimal grid gap-4 p-4 sm:grid-cols-2">
+                <div className="space-y-1 text-xs">
+                  <p className="text-yimory-muted">สินค้า</p>
+                  <p className="font-medium text-yimory-ink">
+                    {detail.product.name}{' '}
+                    <span className="font-normal text-yimory-muted">({detail.product.slug})</span>
+                  </p>
+                  <p className="pt-1 text-yimory-muted">
+                    ลูกค้า: <strong className="text-yimory-ink">{detail.order.customer_name || '-'}</strong>
+                  </p>
+                  <p className="text-yimory-muted">
+                    ช่องทาง: <strong className="text-yimory-ink">{detail.order.channel}</strong>
+                    {detail.order.external_ref ? ` • ${detail.order.external_ref}` : ''}
+                  </p>
+                </div>
+
+                <div className="flex flex-col justify-between gap-2 text-xs">
+                  <div>
+                    <label className="mb-1 block text-yimory-muted">เปลี่ยนสถานะออเดอร์</label>
+                    <select
+                      disabled={updatingStatus}
+                      value={detail.order.status}
+                      onChange={async (e) => {
+                        const next = e.target.value as OrderStatus;
+                        await onStatusChange(orderCode, next);
+                        setDetail((prev) =>
+                          prev ? { ...prev, order: { ...prev.order, status: next } } : prev,
+                        );
+                      }}
+                      className="input-minimal py-2 text-xs"
+                    >
+                      {ALL_STATUSES.map((st) => (
+                        <option key={st} value={st}>
+                          {ORDER_STATUS_META[st].label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <p className="text-[11px] text-yimory-muted">
+                    อัปโหลดแล้ว {detail.uploads.length}/{detail.slots.length} ช่อง
+                    {detail.order.submitted_at
+                      ? ` • ส่งงานเมื่อ ${new Date(detail.order.submitted_at).toLocaleString('th-TH')}`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+
+              {/* Template Visual Preview */}
+              <div>
+                <h3 className="mb-2.5 text-xs font-medium uppercase tracking-wider text-yimory-muted">
+                  พรีวิวผังรูปและข้อความบนกรอบ
+                </h3>
+                <SlotGrid
+                  product={detail.product}
+                  slots={detail.slots}
+                  uploadsBySlotId={uploadsBySlotId}
+                  duplicateHashes={duplicateHashes}
+                  fieldValues={detail.order.field_values ?? {}}
+                  selectedVariant={detail.order.selected_variant ?? {}}
+                  readOnly
+                  swapSourceSlotId={null}
+                  onSelectSlot={() => {}}
+                />
+              </div>
+
+              {/* Variants & Custom Fields */}
+              <div className="card-minimal p-4">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-medium uppercase tracking-wider text-yimory-muted">
+                    ตัวเลือกกรอบและข้อความลูกค้า
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleCopyTextForDesigner}
+                    className="btn-secondary px-3 py-1 text-xs"
+                  >
+                    {copiedSummary ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        คัดลอกแล้ว
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        คัดลอกข้อความสำหรับออกแบบ
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <dl className="divide-y divide-yimory-border/60 text-xs">
+                  {(detail.product.variants ?? []).map((v) => {
+                    const val = detail.order.selected_variant?.[v.key];
+                    const opt = v.options?.find((o) => o.value === val);
+                    return (
+                      <div key={v.key} className="flex justify-between gap-4 py-2">
+                        <dt className="text-yimory-muted">{v.label}</dt>
+                        <dd className="text-right font-medium text-yimory-ink">
+                          {opt?.label ?? val ?? '-'}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                  {detail.fields.map((f) => {
+                    const rawVal = detail.order.field_values?.[f.field_key] ?? '';
+                    const opt = f.options?.find((o) => o.value === rawVal);
+                    return (
+                      <div key={f.id} className="flex justify-between gap-4 py-2">
+                        <dt className="text-yimory-muted">{f.label_th}</dt>
+                        <dd className="max-w-[60%] whitespace-pre-wrap text-right font-medium text-yimory-ink">
+                          {opt?.label ?? (rawVal || '-')}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+              </div>
+
+              {/* Phase 2: Draft Proofs (order_proofs) */}
+              <div className="card-minimal p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-medium uppercase tracking-wider text-yimory-muted">
+                      ดราฟต์ตรวจแบบ (Phase 2 — order_proofs)
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-yimory-muted">
+                      อัปโหลดดราฟต์ให้ลูกค้าดูและกดยืนยันในลิงก์เดิม สถานะจะเปลี่ยนเป็น “รอลูกค้าตรวจแบบ” อัตโนมัติ
+                    </p>
+                  </div>
+                  <input
+                    ref={proofInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    onChange={(e) => void handleUploadProof(e.target.files?.[0])}
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingProof}
+                    onClick={() => proofInputRef.current?.click()}
+                    className="btn-primary px-3.5 py-1.5 text-xs"
+                  >
+                    {uploadingProof ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        กำลังอัปโหลดดราฟต์...
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="h-3.5 w-3.5" />
+                        ส่งดราฟต์เวอร์ชันใหม่
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <label className="mb-3 inline-flex cursor-pointer items-center gap-2 text-xs text-yimory-ink">
+                  <input
+                    type="checkbox"
+                    checked={applyWatermark}
+                    onChange={(e) => setApplyWatermark(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-yimory-border accent-yimory-coral"
+                  />
+                  ติดลายน้ำ “YIMORY • PREVIEW ONLY” อัตโนมัติก่อนอัปโหลด
+                </label>
+
+                {proofError && (
+                  <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                    {proofError}
+                  </div>
+                )}
+
+                {(detail.proofs ?? []).length === 0 ? (
+                  <p className="rounded-xl bg-yimory-bg/70 px-3.5 py-3 text-center text-xs text-yimory-muted">
+                    ยังไม่มีดราฟต์ตรวจแบบสำหรับออเดอร์นี้
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {(detail.proofs ?? []).map((proof) => (
+                      <div
+                        key={proof.id}
+                        className="flex items-start gap-3 rounded-xl border border-yimory-border/80 bg-yimory-bg/50 p-3 text-xs"
+                      >
+                        {proof.proof_url && (
+                          <a
+                            href={proof.proof_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="shrink-0 overflow-hidden rounded-lg border border-yimory-border bg-white"
+                          >
+                            <img
+                              src={proof.proof_url}
+                              alt={`v${proof.version}`}
+                              className="h-16 w-16 object-cover"
+                            />
+                          </a>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-yimory-ink">
+                              เวอร์ชัน v{proof.version}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                proof.status === 'APPROVED'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : proof.status === 'REVISION'
+                                    ? 'bg-amber-100 text-amber-900'
+                                    : 'bg-purple-100 text-purple-800'
+                              }`}
+                            >
+                              {proof.status === 'APPROVED'
+                                ? 'ลูกค้ายืนยันแบบแล้ว'
+                                : proof.status === 'REVISION'
+                                  ? 'ลูกค้าขอแก้ไข'
+                                  : 'รอลูกค้าตรวจแบบ'}
+                            </span>
+                          </div>
+                          {proof.customer_feedback && (
+                            <p className="mt-1 whitespace-pre-wrap rounded-lg bg-white px-2.5 py-1.5 text-[11px] text-yimory-ink">
+                              “{proof.customer_feedback}”
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Files Manifest */}
+              <div className="card-minimal p-4">
+                <h3 className="mb-3 text-xs font-medium uppercase tracking-wider text-yimory-muted">
+                  รายการไฟล์ที่จะรวมใน ZIP ({detail.uploads.length}/{detail.slots.length})
+                </h3>
+                <div className="divide-y divide-yimory-border/60 text-xs">
+                  {detail.slots.map((slot) => {
+                    const u = uploadsBySlotId.get(slot.id);
+                    const isLowRes = Boolean(
+                      u &&
+                        ((u.width && u.width < LOW_RES_THRESHOLD_PX) ||
+                          (u.height && u.height < LOW_RES_THRESHOLD_PX)),
+                    );
+                    const isDup = Boolean(u && duplicateHashes.has(u.file_hash));
+
+                    return (
+                      <div
+                        key={slot.id}
+                        className="flex items-center justify-between gap-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium text-yimory-ink">
+                            {String(slot.sort_order).padStart(2, '0')} • {slot.label_display}
+                          </div>
+                          <div className="truncate font-mono text-[11px] text-yimory-muted">
+                            {u ? u.renamed_filename : 'ยังไม่ได้อัปโหลด'}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2 text-right">
+                          {u ? (
+                            <>
+                              {(isLowRes || isDup) && (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-900"
+                                  title={[
+                                    isLowRes ? 'ความละเอียดต่ำกว่า 800px' : '',
+                                    isDup ? 'รูปซ้ำในออเดอร์นี้' : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' • ')}
+                                >
+                                  <AlertTriangle className="h-3 w-3" />
+                                  {isLowRes && isDup
+                                    ? 'เล็ก+ซ้ำ'
+                                    : isLowRes
+                                      ? 'ต่ำกว่า 800px'
+                                      : 'รูปซ้ำ'}
+                                </span>
+                              )}
+                              <span className="text-[11px] text-yimory-muted">
+                                {u.width && u.height ? `${u.width}×${u.height}` : '-'} •{' '}
+                                {(u.file_size_bytes / (1024 * 1024)).toFixed(2)} MB
+                              </span>
+                            </>
+                          ) : (
+                            <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] text-stone-500">
+                              ว่าง
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
