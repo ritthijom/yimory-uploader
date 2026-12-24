@@ -66,13 +66,28 @@ export function DynamicFieldsForm({
 
   const variants = product.variants ?? [];
   const decorationFieldKey = product.layout_config?.centerHeaderDecorationField ?? 'name_decoration';
-  const isPreselectedByAdmin =
-    selectedVariant?._locked_by_admin === 'true' && !overridePreselected;
+
+  // รองรับทั้งแบบใหม่ (_locked_keys = "size,frame_depth") และแบบเดิม (_locked_by_admin = "true")
+  const lockedKeySet = new Set<string>(
+    overridePreselected
+      ? []
+      : selectedVariant?._locked_keys
+        ? selectedVariant._locked_keys
+            .split(',')
+            .map((k) => k.trim())
+            .filter(Boolean)
+        : selectedVariant?._locked_by_admin === 'true'
+          ? variants.map((v) => v.key)
+          : [],
+  );
+
+  const lockedVariants = variants.filter((v) => lockedKeySet.has(v.key));
+  const unlockedVariants = variants.filter((v) => !lockedKeySet.has(v.key));
 
   const handleSelectVariantAndAdvance = (idx: number, key: string, value: string) => {
     onChangeVariant(key, value);
     // เลื่อนไปยังหัวข้อถัดไปอัตโนมัติแบบ Apple Configurator
-    if (idx + 1 < variants.length) {
+    if (idx + 1 < unlockedVariants.length) {
       smoothScrollToElement(variantRefs.current[idx + 1]);
     } else if (fields.length > 0) {
       smoothScrollToElement(fieldRefs.current[0]);
@@ -126,8 +141,8 @@ export function DynamicFieldsForm({
         </div>
       </div>
 
-      {/* Product Variants — แสดงสรุปกระชับถ้าแอดมินเลือกให้แล้วจากแชท หรือแสดงตัวเลือกสไตล์ Apple ถ้าลูกค้าเลือกเอง */}
-      {variants.length > 0 && isPreselectedByAdmin ? (
+      {/* 1) ส่วนสรุปหัวข้อที่แอดมินเลือกไว้ให้แล้วจากแชท (เฉพาะหัวข้อที่แอดมินกดเลือก) */}
+      {lockedVariants.length > 0 && (
         <div className="rounded-2xl border border-emerald-200/90 bg-emerald-50/50 p-4 sm:p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -153,8 +168,16 @@ export function DynamicFieldsForm({
             )}
           </div>
 
-          <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {variants.map((variant) => {
+          <div
+            className={`mt-3.5 grid grid-cols-1 gap-2 ${
+              lockedVariants.length === 1
+                ? 'sm:grid-cols-1'
+                : lockedVariants.length === 2
+                  ? 'sm:grid-cols-2'
+                  : 'sm:grid-cols-3'
+            }`}
+          >
+            {lockedVariants.map((variant) => {
               const currentVal = selectedVariant[variant.key] ?? variant.default ?? '';
               const opt = variant.options.find((o) => o.value === currentVal);
               const { main } = splitLabelAndHint(opt?.label ?? currentVal ?? '-');
@@ -179,9 +202,12 @@ export function DynamicFieldsForm({
             })}
           </div>
         </div>
-      ) : variants.length > 0 ? (
+      )}
+
+      {/* 2) ส่วนหัวข้อที่แอดมินปล่อยให้ลูกค้าเลือกเอง (แสดงสไตล์การ์ด Apple + วงกลมสี) */}
+      {unlockedVariants.length > 0 && (
         <div className="space-y-6">
-          {variants.map((variant, idx) => {
+          {unlockedVariants.map((variant, idx) => {
             const currentValue = selectedVariant[variant.key] ?? variant.default ?? '';
             const isColorGroup = hasColorSwatches(variant.options);
 
@@ -282,7 +308,7 @@ export function DynamicFieldsForm({
             );
           })}
         </div>
-      ) : null}
+      )}
 
       {/* Divider */}
       {variants.length > 0 && fields.length > 0 && (
@@ -315,7 +341,7 @@ export function DynamicFieldsForm({
                   htmlFor={`field-${field.field_key}`}
                   className="text-base font-semibold text-yimory-ink"
                 >
-                  {(isPreselectedByAdmin ? 0 : variants.length) + idx + 1}. {field.label_th}
+                  {unlockedVariants.length + idx + 1}. {field.label_th}
                   {field.is_required && <span className="ml-1 text-yimory-coral">*</span>}
                 </label>
                 {field.max_length && field.input_type !== 'select' && (

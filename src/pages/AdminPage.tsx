@@ -238,11 +238,8 @@ export function AdminPage() {
 
   useEffect(() => {
     if (!selectedCreateProduct) return;
-    const defaults: Record<string, string> = {};
-    for (const v of selectedCreateProduct.variants ?? []) {
-      defaults[v.key] = v.default ?? v.options?.[0]?.value ?? '';
-    }
-    setNewSelectedVariant(defaults);
+    // ค่าเริ่มต้นคือ "ให้ลูกค้าเลือกเอง" ทุกหัวข้อ (ว่างไว้) แอดมินค่อยกดเลือกเฉพาะหัวข้อที่ลูกค้ายืนยันในแชท
+    setNewSelectedVariant({});
   }, [selectedCreateProduct?.id]);
 
   const handleCreateOrder = async (e: React.FormEvent) => {
@@ -251,9 +248,16 @@ export function AdminPage() {
     setCreating(true);
     setDashboardError(null);
     try {
-      const selectedVariantPayload = preselectVariants
-        ? { ...newSelectedVariant, _locked_by_admin: 'true' }
-        : undefined;
+      const chosenEntries = Object.entries(newSelectedVariant).filter(
+        ([k, v]) => !k.startsWith('_') && Boolean(v),
+      );
+      const selectedVariantPayload =
+        preselectVariants && chosenEntries.length > 0
+          ? {
+              ...Object.fromEntries(chosenEntries),
+              _locked_keys: chosenEntries.map(([k]) => k).join(','),
+            }
+          : undefined;
 
       const res = await createAdminOrder(session.access_token, {
         productId: newProductId,
@@ -1126,45 +1130,80 @@ export function AdminPage() {
                         เลือกตัวเลือกกรอบให้ลูกค้าล่วงหน้า (ตามที่ตกลงในแชท)
                       </p>
                       <p className="text-xs text-yimory-muted">
-                        ถ้าติ๊กเลือก ลูกค้าจะเห็นสรุปสเปกที่แอดมินเลือกไว้ให้เลย (กันงง) หากไม่ติ๊ก ลูกค้าจะเลือกเองเหมือนเดิม
+                        กดเลือกเฉพาะหัวข้อที่ลูกค้าตกลงไว้ในแชทได้เลย ส่วนหัวข้อไหนที่ไม่กดเลือก (ปล่อยว่าง) ลูกค้าจะเป็นคนเลือกเองค่ะ
                       </p>
                     </div>
                   </label>
 
                   {preselectVariants && (
                     <div className="mt-4 space-y-3 border-t border-yimory-border/70 pt-3.5">
-                      {selectedCreateProduct.variants.map((variant) => (
-                        <div key={variant.key}>
-                          <label className="mb-1.5 block text-xs font-semibold text-yimory-ink">
-                            {variant.label}
-                          </label>
-                          <div className="flex flex-wrap gap-2">
-                            {variant.options.map((opt) => {
-                              const active =
-                                (newSelectedVariant[variant.key] ?? variant.default) === opt.value;
-                              return (
-                                <button
-                                  key={opt.value}
-                                  type="button"
-                                  onClick={() =>
-                                    setNewSelectedVariant((prev) => ({
-                                      ...prev,
-                                      [variant.key]: opt.value,
-                                    }))
-                                  }
-                                  className={`rounded-full border px-3.5 py-1.5 text-xs sm:text-sm font-medium transition active:scale-95 ${
-                                    active
-                                      ? 'border-yimory-coral bg-yimory-coral text-white shadow-sm'
-                                      : 'border-yimory-border bg-white text-yimory-ink hover:bg-yimory-sand'
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              );
-                            })}
+                      {selectedCreateProduct.variants.map((variant) => {
+                        const chosenValue = newSelectedVariant[variant.key] ?? '';
+                        return (
+                          <div key={variant.key}>
+                            <div className="mb-1.5 flex items-center justify-between gap-2">
+                              <label className="text-xs font-semibold text-yimory-ink">
+                                {variant.label}
+                              </label>
+                              <span
+                                className={`text-[11px] font-medium ${
+                                  chosenValue ? 'text-emerald-700' : 'text-yimory-muted'
+                                }`}
+                              >
+                                {chosenValue ? 'แอดมินเลือกให้แล้ว' : 'ลูกค้าเลือกเอง'}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setNewSelectedVariant((prev) => {
+                                    const next = { ...prev };
+                                    delete next[variant.key];
+                                    return next;
+                                  })
+                                }
+                                className={`rounded-full border px-3 py-1.5 text-xs sm:text-sm font-medium transition active:scale-95 ${
+                                  !chosenValue
+                                    ? 'border-yimory-ink/50 bg-yimory-sand text-yimory-ink'
+                                    : 'border-yimory-border bg-white text-yimory-muted hover:bg-yimory-sand/60'
+                                }`}
+                              >
+                                ลูกค้าเลือกเอง
+                              </button>
+                              {variant.options.map((opt) => {
+                                const active = chosenValue === opt.value;
+                                return (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    onClick={() =>
+                                      setNewSelectedVariant((prev) => {
+                                        if (prev[variant.key] === opt.value) {
+                                          const next = { ...prev };
+                                          delete next[variant.key];
+                                          return next;
+                                        }
+                                        return {
+                                          ...prev,
+                                          [variant.key]: opt.value,
+                                        };
+                                      })
+                                    }
+                                    className={`rounded-full border px-3.5 py-1.5 text-xs sm:text-sm font-medium transition active:scale-95 ${
+                                      active
+                                        ? 'border-yimory-coral bg-yimory-coral text-white shadow-sm'
+                                        : 'border-yimory-border bg-white text-yimory-ink hover:bg-yimory-sand'
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
