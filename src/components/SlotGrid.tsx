@@ -14,6 +14,15 @@ interface SlotGridProps {
   onSelectSlot: (slot: ProductSlot) => void;
 }
 
+const SOFT_BG_TONE_HEX: Record<string, string> = {
+  warm_white: '#FDFCFA',
+  soft_beige: '#F6EFE6',
+  blush_pink: '#FCF0F0',
+  baby_blue: '#EEF5FA',
+  sage_mint: '#EFF6F0',
+  soft_lavender: '#F5F1FA',
+};
+
 export function SlotGrid({
   product,
   slots,
@@ -29,6 +38,8 @@ export function SlotGrid({
   const rows = product.layout_config?.rows ?? 1;
   const isSingleCanvas = product.layout_type === 'single_canvas' || (cols === 1 && rows === 1);
   const isWoodFrame = selectedVariant?.frame_color === 'natural_wood';
+  const bgToneKey = selectedVariant?.bg_tone || fieldValues?.bg_tone || 'warm_white';
+  const innerBgColor = SOFT_BG_TONE_HEX[bgToneKey] ?? '#FDFCFA';
 
   const headerFieldKey = product.layout_config?.centerHeaderField;
   const decorationFieldKey = product.layout_config?.centerHeaderDecorationField;
@@ -62,7 +73,10 @@ export function SlotGrid({
           : 'bg-white ring-1 ring-yimory-border'
       }`}
     >
-      <div className="rounded-xl bg-[#FDFCFA] p-2.5 sm:p-4 shadow-inner">
+      <div
+        className="rounded-xl p-2.5 sm:p-4 shadow-inner transition-colors duration-300"
+        style={{ backgroundColor: innerBgColor }}
+      >
         <div
           className="grid gap-1.5 sm:gap-2.5"
           style={{

@@ -17,8 +17,12 @@ interface DynamicFieldsFormProps {
 const SWATCH_COLORS: Record<string, { bg: string }> = {
   white: { bg: 'linear-gradient(135deg, #FFFFFF 0%, #F4F1EC 100%)' },
   natural_wood: { bg: 'linear-gradient(135deg, #DFC5A4 0%, #C6A378 100%)' },
-  warm_white: { bg: 'linear-gradient(135deg, #FFFDF9 0%, #F7F1E8 100%)' },
-  soft_beige: { bg: 'linear-gradient(135deg, #EFE5D8 0%, #E0D2BE 100%)' },
+  warm_white: { bg: 'linear-gradient(135deg, #FFFDF9 0%, #F8F3EC 100%)' },
+  soft_beige: { bg: 'linear-gradient(135deg, #F8F1E7 0%, #ECE0CE 100%)' },
+  blush_pink: { bg: 'linear-gradient(135deg, #FDF2F2 0%, #F7DFDF 100%)' },
+  baby_blue: { bg: 'linear-gradient(135deg, #F0F6FB 0%, #DCEBF6 100%)' },
+  sage_mint: { bg: 'linear-gradient(135deg, #F1F8F2 0%, #DCECE0 100%)' },
+  soft_lavender: { bg: 'linear-gradient(135deg, #F6F2FB 0%, #E7DFF5 100%)' },
   custom: { bg: 'linear-gradient(135deg, #F7B538 0%, #E28971 50%, #C6A378 100%)' },
 };
 
@@ -199,7 +203,11 @@ export function DynamicFieldsForm({
                 </div>
 
                 {isColorGroup ? (
-                  <div className="grid grid-cols-2 gap-3">
+                  <div
+                    className={`grid gap-3 ${
+                      variant.options.length > 2 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2'
+                    }`}
+                  >
                     {variant.options.map((opt) => {
                       const active = currentValue === opt.value;
                       const swatch = SWATCH_COLORS[opt.value];

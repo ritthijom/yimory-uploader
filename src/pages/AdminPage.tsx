@@ -1,5 +1,7 @@
 import type { Session } from '@supabase/supabase-js';
 import {
+  BellRing,
+  Calendar,
   Check,
   ChevronDown,
   ChevronUp,
@@ -72,6 +74,32 @@ const ALL_STATUSES: OrderStatus[] = [
   'CANCELLED',
 ];
 
+function getTodayDateString(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatThaiDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('th-TH', {
+    day: '2-digit',
+    month: 'short',
+    year: '2-digit',
+  });
+}
+
+function formatThaiDateTime(iso: string): string {
+  return new Date(iso).toLocaleDateString('th-TH', {
+    day: '2-digit',
+    month: 'short',
+    year: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export function AdminPage() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -97,6 +125,7 @@ export function AdminPage() {
   const [creating, setCreating] = useState(false);
   const [newProductId, setNewProductId] = useState('');
   const [newChannel, setNewChannel] = useState<OrderChannel>('FB');
+  const [newOrderDate, setNewOrderDate] = useState<string>(() => getTodayDateString());
   const [newOrderCode, setNewOrderCode] = useState('');
   const [newCustomerName, setNewCustomerName] = useState('');
   const [newExternalRef, setNewExternalRef] = useState('');
@@ -229,6 +258,7 @@ export function AdminPage() {
       const res = await createAdminOrder(session.access_token, {
         productId: newProductId,
         channel: newChannel,
+        orderDate: newOrderDate || undefined,
         orderCode: newOrderCode.trim() || undefined,
         customerName: newCustomerName.trim() || undefined,
         externalRef: newExternalRef.trim() || undefined,
@@ -241,6 +271,7 @@ export function AdminPage() {
       setCachedLinks((prev) => ({ ...prev, [res.order.order_code]: res.uploadPath }));
       setCreatedLink({ orderCode: res.order.order_code, fullUrl });
       setNewOrderCode('');
+      setNewOrderDate(getTodayDateString());
       setNewCustomerName('');
       setNewExternalRef('');
       setNewCustomerNote('');
@@ -382,6 +413,8 @@ export function AdminPage() {
     );
   }
 
+  const submittedCount = orders.filter((o) => o.status === 'SUBMITTED').length;
+
   return (
     <div className="min-h-screen pb-16">
       {/* Header */}
@@ -456,6 +489,33 @@ export function AdminPage() {
           <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
             {dashboardError}
           </div>
+        )}
+
+        {/* แถบแจ้งเตือนเด่นชัดเมื่อมีออเดอร์ที่ลูกค้าส่งรูปเข้ามาแล้ว */}
+        {submittedCount > 0 && statusFilter !== 'SUBMITTED' && (
+          <button
+            type="button"
+            onClick={() => setStatusFilter('SUBMITTED')}
+            className="mb-5 flex w-full items-center justify-between gap-3 rounded-2xl border-2 border-yimory-coral/50 bg-gradient-to-r from-yimory-coral-soft via-white to-yimory-sun-soft/60 px-4 py-3.5 text-left shadow-soft transition hover:scale-[1.01] active:scale-[0.99]"
+          >
+            <div className="flex items-center gap-3">
+              <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-yimory-coral text-white shadow-sm">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-yimory-coral opacity-40" />
+                <BellRing className="relative h-5 w-5" />
+              </span>
+              <div>
+                <p className="text-sm sm:text-base font-semibold text-yimory-brown">
+                  มี {submittedCount} ออเดอร์ที่ลูกค้าส่งรูปเข้ามาแล้ว!
+                </p>
+                <p className="text-xs sm:text-sm text-yimory-muted">
+                  แตะที่นี่เพื่อกรองดูเฉพาะออเดอร์ที่พร้อมออกแบบและ Export ZIP
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 rounded-full bg-yimory-coral px-3.5 py-1.5 text-xs sm:text-sm font-medium text-white">
+              ดูทั้งหมด
+            </span>
+          </button>
         )}
 
         {/* Toolbar */}
@@ -533,13 +593,30 @@ export function AdminPage() {
                   const rowLinkPath = order.upload_link_path || cachedLinks[order.order_code];
                   const isRowCopied = copiedRowCode === order.order_code;
                   const isExpanded = Boolean(expandedMobileIds[order.id]);
+                  const isSubmitted = order.status === 'SUBMITTED';
 
                   return (
-                    <div key={order.id} className="p-4">
-                      {/* ส่วนสำคัญมองเห็นทันที: ชื่อลูกค้า, รหัส, สถานะ, จำนวนรูป */}
+                    <div
+                      key={order.id}
+                      className={`p-4 transition-colors ${
+                        isSubmitted
+                          ? 'border-l-4 border-l-yimory-coral bg-yimory-coral-soft/35'
+                          : ''
+                      }`}
+                    >
+                      {/* ส่วนสำคัญมองเห็นทันที: ชื่อลูกค้า, รหัส, วันที่เปิดงาน, สถานะ, จำนวนรูป */}
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
+                            {isSubmitted && (
+                              <span
+                                className="relative flex h-3 w-3 shrink-0"
+                                title="ลูกค้าส่งรูปเข้ามาแล้ว"
+                              >
+                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-yimory-coral opacity-75" />
+                                <span className="relative inline-flex h-3 w-3 rounded-full bg-yimory-coral" />
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={() => setSelectedOrderCode(order.order_code)}
@@ -554,13 +631,27 @@ export function AdminPage() {
                           <p className="mt-0.5 truncate text-base font-medium text-yimory-brown">
                             {order.customer_name || 'ไม่ระบุชื่อลูกค้า'}
                           </p>
+                          <p className="mt-1 inline-flex items-center gap-1 text-xs text-yimory-muted">
+                            <Calendar className="h-3.5 w-3.5" />
+                            เปิดงาน: {formatThaiDate(order.created_at)}
+                            {order.submitted_at
+                              ? ` • ส่งรูป: ${formatThaiDate(order.submitted_at)}`
+                              : ''}
+                          </p>
                         </div>
 
                         <div className="flex shrink-0 flex-col items-end gap-1.5">
-                          <StatusBadge status={order.status} />
+                          {isSubmitted ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-yimory-coral px-3 py-1 text-xs font-semibold text-white shadow-sm">
+                              <BellRing className="h-3.5 w-3.5" />
+                              ส่งรูปแล้ว!
+                            </span>
+                          ) : (
+                            <StatusBadge status={order.status} />
+                          )}
                           <span
                             className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                              order.upload_count >= order.required_slots && order.required_slots > 0
+                              order.upload_count > 0
                                 ? 'bg-emerald-50 text-emerald-700'
                                 : 'bg-yimory-sand text-yimory-ink'
                             }`}
@@ -709,25 +800,44 @@ export function AdminPage() {
                     const isExporting = exportingCode === order.order_code;
                     const rowLinkPath = order.upload_link_path || cachedLinks[order.order_code];
                     const isRowCopied = copiedRowCode === order.order_code;
+                    const isSubmitted = order.status === 'SUBMITTED';
                     return (
-                      <tr key={order.id} className="hover:bg-yimory-bg/40">
+                      <tr
+                        key={order.id}
+                        className={
+                          isSubmitted
+                            ? 'bg-yimory-coral-soft/35 hover:bg-yimory-coral-soft/55'
+                            : 'hover:bg-yimory-bg/40'
+                        }
+                      >
                         <td className="px-4 py-4 align-top">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedOrderCode(order.order_code)}
-                            className="text-base font-semibold text-yimory-ink underline-offset-4 transition hover:text-yimory-coral hover:underline"
-                          >
-                            {order.order_code}
-                          </button>
-                          <div className="mt-1 text-xs text-yimory-muted">
-                            {new Date(order.created_at).toLocaleDateString('th-TH', {
-                              day: '2-digit',
-                              month: 'short',
-                              year: '2-digit',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
+                          <div className="flex items-center gap-2">
+                            {isSubmitted && (
+                              <span
+                                className="relative flex h-3 w-3 shrink-0"
+                                title="ลูกค้าส่งรูปเข้ามาแล้ว"
+                              >
+                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-yimory-coral opacity-75" />
+                                <span className="relative inline-flex h-3 w-3 rounded-full bg-yimory-coral" />
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setSelectedOrderCode(order.order_code)}
+                              className="text-base font-semibold text-yimory-ink underline-offset-4 transition hover:text-yimory-coral hover:underline"
+                            >
+                              {order.order_code}
+                            </button>
                           </div>
+                          <div className="mt-1 inline-flex items-center gap-1 text-xs text-yimory-muted">
+                            <Calendar className="h-3.5 w-3.5" />
+                            เปิดงาน: {formatThaiDate(order.created_at)}
+                          </div>
+                          {order.submitted_at && (
+                            <div className="mt-0.5 text-xs font-medium text-yimory-coral">
+                              ส่งรูป: {formatThaiDateTime(order.submitted_at)}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-4 align-top">
                           <div className="text-sm font-medium text-yimory-ink">
@@ -764,7 +874,14 @@ export function AdminPage() {
                         </td>
                         <td className="px-4 py-4 align-top">
                           <div className="flex flex-col gap-2">
-                            <StatusBadge status={order.status} />
+                            {isSubmitted ? (
+                              <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-yimory-coral px-3 py-1 text-xs sm:text-sm font-semibold text-white shadow-sm">
+                                <BellRing className="h-3.5 w-3.5" />
+                                ส่งรูปแล้ว!
+                              </span>
+                            ) : (
+                              <StatusBadge status={order.status} />
+                            )}
                             <select
                               disabled={updatingStatusCode === order.order_code}
                               value={order.status}
@@ -955,17 +1072,30 @@ export function AdminPage() {
                 </div>
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-yimory-ink">
-                  ชื่อลูกค้า (ไม่บังคับ)
-                </label>
-                <input
-                  type="text"
-                  value={newCustomerName}
-                  onChange={(e) => setNewCustomerName(e.target.value)}
-                  placeholder="ชื่อเล่นหรือชื่อแชทลูกค้า"
-                  className="input-minimal"
-                />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-yimory-ink">
+                    วันที่เปิดงาน
+                  </label>
+                  <input
+                    type="date"
+                    value={newOrderDate}
+                    onChange={(e) => setNewOrderDate(e.target.value)}
+                    className="input-minimal"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-yimory-ink">
+                    ชื่อลูกค้า (ไม่บังคับ)
+                  </label>
+                  <input
+                    type="text"
+                    value={newCustomerName}
+                    onChange={(e) => setNewCustomerName(e.target.value)}
+                    placeholder="ชื่อเล่นหรือชื่อแชทลูกค้า"
+                    className="input-minimal"
+                  />
+                </div>
               </div>
 
               <div>

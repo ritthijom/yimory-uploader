@@ -208,6 +208,7 @@ export function createAdminOrder(
     orderCode?: string;
     productId: string;
     channel: OrderChannel;
+    orderDate?: string;
     externalRef?: string;
     customerName?: string;
     selectedVariant?: Record<string, string>;
