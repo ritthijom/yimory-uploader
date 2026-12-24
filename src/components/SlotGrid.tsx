@@ -37,9 +37,18 @@ export function SlotGrid({
   const cols = product.layout_config?.cols ?? 1;
   const rows = product.layout_config?.rows ?? 1;
   const isSingleCanvas = product.layout_type === 'single_canvas' || (cols === 1 && rows === 1);
-  const isWoodFrame = selectedVariant?.frame_color === 'natural_wood';
+  const frameColorKey = selectedVariant?.frame_color ?? 'white';
+  const frameColorOpt = product.variants
+    ?.find((v) => v.key === 'frame_color')
+    ?.options.find((o) => o.value === frameColorKey);
+  const customFrameHex = frameColorOpt?.colorHex;
+  const isWoodFrame = frameColorKey === 'natural_wood';
+
   const bgToneKey = selectedVariant?.bg_tone || fieldValues?.bg_tone || 'warm_white';
-  const innerBgColor = SOFT_BG_TONE_HEX[bgToneKey] ?? '#FDFCFA';
+  const bgToneOpt = product.variants
+    ?.find((v) => v.key === 'bg_tone')
+    ?.options.find((o) => o.value === bgToneKey);
+  const innerBgColor = bgToneOpt?.colorHex ?? SOFT_BG_TONE_HEX[bgToneKey] ?? '#FDFCFA';
 
   const headerFieldKey = product.layout_config?.centerHeaderField;
   const decorationFieldKey = product.layout_config?.centerHeaderDecorationField;
@@ -68,10 +77,13 @@ export function SlotGrid({
       className={`mx-auto w-full rounded-2xl p-3 sm:p-5 transition-colors shadow-frame ${
         isSingleCanvas ? 'max-w-sm' : 'max-w-xl'
       } ${
-        isWoodFrame
-          ? 'bg-[#D8BE9E] ring-1 ring-[#C2A47E]'
-          : 'bg-white ring-1 ring-yimory-border'
+        customFrameHex
+          ? 'ring-1 ring-black/15'
+          : isWoodFrame
+            ? 'bg-[#D8BE9E] ring-1 ring-[#C2A47E]'
+            : 'bg-white ring-1 ring-yimory-border'
       }`}
+      style={customFrameHex ? { backgroundColor: customFrameHex } : undefined}
     >
       <div
         className="rounded-xl p-2.5 sm:p-4 shadow-inner transition-colors duration-300"

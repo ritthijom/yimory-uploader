@@ -136,6 +136,7 @@ interface CreateOrderBody {
   orderCode?: string;
   productId?: string;
   channel?: 'FB' | 'LINE' | 'SP' | 'TM' | 'DIRECT' | 'FACEBOOK' | 'SHOPEE';
+  orderDate?: string; // YYYY-MM-DD วันที่เปิดงาน
   externalRef?: string;
   customerName?: string;
   selectedVariant?: Record<string, string>;
@@ -196,6 +197,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const accessTokenHash = await sha256Hex(rawToken);
   const uploadPath = `/u?order=${encodeURIComponent(orderCode)}&token=${encodeURIComponent(rawToken)}`;
 
+  // รองรับการกำหนดวันที่เปิดงาน (YYYY-MM-DD) โดยใช้คอลัมน์ created_at เดิม
+  let createdAtIso: string | undefined;
+  if (body.orderDate && /^\d{4}-\d{2}-\d{2}$/.test(body.orderDate.trim())) {
+    const todayBkk = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    if (body.orderDate.trim() !== todayBkk) {
+      createdAtIso = `${body.orderDate.trim()}T05:00:00.000Z`;
+    }
+  }
+
   const { data: created, error: insertError } = await auth.supabase
     .from('orders')
     .insert({
@@ -213,6 +223,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       field_values: defaultFieldValues,
       customer_note: body.customerNote?.trim() || null,
       status: 'PENDING_UPLOAD',
+      ...(createdAtIso ? { created_at: createdAtIso } : {}),
     })
     .select('*')
     .single();

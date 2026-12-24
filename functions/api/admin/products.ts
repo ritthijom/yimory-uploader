@@ -1,6 +1,6 @@
 import { authenticateAdminRequest } from '../../_lib/auth';
 import type { Env } from '../../_lib/env';
-import { errorResponse, jsonResponse } from '../../_lib/http';
+import { errorResponse, jsonResponse, parseJsonBody } from '../../_lib/http';
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const auth = await authenticateAdminRequest(request, env);
@@ -17,4 +17,100 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   return jsonResponse({ products: products ?? [] });
+};
+
+interface VariantOptionInput {
+  value?: string;
+  label?: string;
+  colorHex?: string;
+}
+
+interface VariantGroupInput {
+  key?: string;
+  label?: string;
+  default?: string;
+  options?: VariantOptionInput[];
+}
+
+interface PatchProductVariantsBody {
+  productId?: string;
+  variants?: VariantGroupInput[];
+}
+
+export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
+  const auth = await authenticateAdminRequest(request, env);
+  if (!auth.ok) return auth.response;
+
+  const body = await parseJsonBody<PatchProductVariantsBody>(request);
+  if (!body || !body.productId || !Array.isArray(body.variants)) {
+    return errorResponse('ข้อมูลตัวเลือกสินค้าไม่ครบถ้วน', 400, 'INVALID_PAYLOAD');
+  }
+
+  // ตรวจสอบและทำความสะอาดโครงสร้าง variants ก่อนบันทึก
+  const sanitizedVariants = [];
+  for (const group of body.variants) {
+    const key = String(group.key ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, '_');
+    const label = String(group.label ?? '').trim();
+    if (!key || !label) {
+      return errorResponse('ชื่อหัวข้อตัวเลือกไม่ถูกต้อง', 400, 'INVALID_VARIANT_GROUP');
+    }
+
+    const rawOptions = Array.isArray(group.options) ? group.options : [];
+    const seenValues = new Set<string>();
+    const options = [];
+
+    for (const opt of rawOptions) {
+      const optValue = String(opt.value ?? '')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '_');
+      const optLabel = String(opt.label ?? '').trim();
+      if (!optValue || !optLabel || seenValues.has(optValue)) continue;
+      seenValues.add(optValue);
+
+      const colorHex =
+        typeof opt.colorHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(opt.colorHex.trim())
+          ? opt.colorHex.trim()
+          : undefined;
+
+      options.push({
+        value: optValue,
+        label: optLabel,
+        ...(colorHex ? { colorHex } : {}),
+      });
+    }
+
+    if (options.length === 0) {
+      return errorResponse(
+        `หัวข้อ "${label}" ต้องมีตัวเลือกอย่างน้อย 1 รายการ`,
+        400,
+        'EMPTY_OPTIONS',
+      );
+    }
+
+    const defaultVal =
+      group.default && seenValues.has(group.default) ? group.default : options[0].value;
+
+    sanitizedVariants.push({
+      key,
+      label,
+      default: defaultVal,
+      options,
+    });
+  }
+
+  const { data: updated, error } = await auth.supabase
+    .from('products')
+    .update({ variants: sanitizedVariants })
+    .eq('id', body.productId)
+    .select('id, slug, name, is_active, layout_type, variants')
+    .single();
+
+  if (error || !updated) {
+    return errorResponse('ไม่สามารถบันทึกตัวเลือกสินค้าได้', 500, 'DB_ERROR');
+  }
+
+  return jsonResponse({ product: updated });
 };

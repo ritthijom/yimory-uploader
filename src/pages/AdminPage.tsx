@@ -14,11 +14,13 @@ import {
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { AdminInstallButton } from '../components/AdminInstallButton';
 import { AdminOrderDetailDrawer } from '../components/AdminOrderDetailDrawer';
+import { AdminProductVariantsModal } from '../components/AdminProductVariantsModal';
 import { AnimatedCheckmark } from '../components/AnimatedCheckmark';
 import { ScrollReveal } from '../components/ScrollReveal';
 import { StatusBadge } from '../components/StatusBadge';
@@ -120,8 +122,9 @@ export function AdminPage() {
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Create order modal
+  // Create order modal & Product Variants modal
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showVariantsModal, setShowVariantsModal] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newProductId, setNewProductId] = useState('');
   const [newChannel, setNewChannel] = useState<OrderChannel>('FB');
@@ -563,17 +566,28 @@ export function AdminPage() {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setCreatedLink(null);
-              setShowCreateModal(true);
-            }}
-            className="btn-primary"
-          >
-            <Plus className="h-4 w-4" />
-            สร้างออเดอร์ใหม่
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={products.length === 0}
+              onClick={() => setShowVariantsModal(true)}
+              className="btn-secondary"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              จัดการตัวเลือก
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCreatedLink(null);
+                setShowCreateModal(true);
+              }}
+              className="btn-primary"
+            >
+              <Plus className="h-4 w-4" />
+              สร้างออเดอร์ใหม่
+            </button>
+          </div>
         </div>
 
         {/* Orders List */}
@@ -995,6 +1009,20 @@ export function AdminPage() {
                 ),
               );
             }
+          }}
+        />
+      )}
+
+      {/* Manage Product Variants Modal */}
+      {showVariantsModal && session?.access_token && products.length > 0 && (
+        <AdminProductVariantsModal
+          jwt={session.access_token}
+          products={products}
+          onClose={() => setShowVariantsModal(false)}
+          onUpdated={(updatedProduct) => {
+            setProducts((prev) =>
+              prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p)),
+            );
           }}
         />
       )}

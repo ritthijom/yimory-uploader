@@ -28,6 +28,7 @@ export type OrderStatus =
 export interface VariantOption {
   value: string;
   label: string;
+  colorHex?: string;
 }
 
 export interface ProductVariantDef {

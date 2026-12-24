@@ -32,8 +32,13 @@ function splitLabelAndHint(label: string): { main: string; hint: string | null }
   return { main: match[1].trim(), hint: match[2].trim() };
 }
 
+function getOptionSwatchBg(opt: VariantOption): string | null {
+  if (opt.colorHex) return opt.colorHex;
+  return SWATCH_COLORS[opt.value]?.bg ?? null;
+}
+
 function hasColorSwatches(options: VariantOption[]): boolean {
-  return options.length > 0 && options.every((o) => Boolean(SWATCH_COLORS[o.value]));
+  return options.length > 0 && options.every((o) => Boolean(getOptionSwatchBg(o)));
 }
 
 function smoothScrollToElement(el: HTMLElement | null) {
@@ -181,16 +186,16 @@ export function DynamicFieldsForm({
               const currentVal = selectedVariant[variant.key] ?? variant.default ?? '';
               const opt = variant.options.find((o) => o.value === currentVal);
               const { main } = splitLabelAndHint(opt?.label ?? currentVal ?? '-');
-              const swatch = SWATCH_COLORS[currentVal];
+              const swatchBg = opt ? getOptionSwatchBg(opt) : SWATCH_COLORS[currentVal]?.bg ?? null;
               return (
                 <div
                   key={variant.key}
                   className="flex items-center gap-2.5 rounded-xl border border-yimory-border/80 bg-white px-3.5 py-2.5"
                 >
-                  {swatch && (
+                  {swatchBg && (
                     <span
                       className="h-5 w-5 shrink-0 rounded-full shadow-inner ring-1 ring-yimory-border"
-                      style={{ background: swatch.bg }}
+                      style={{ background: swatchBg }}
                     />
                   )}
                   <div className="min-w-0">
@@ -236,7 +241,7 @@ export function DynamicFieldsForm({
                   >
                     {variant.options.map((opt) => {
                       const active = currentValue === opt.value;
-                      const swatch = SWATCH_COLORS[opt.value];
+                      const swatchBg = getOptionSwatchBg(opt);
                       return (
                         <button
                           key={opt.value}
@@ -253,7 +258,7 @@ export function DynamicFieldsForm({
                             className={`h-9 w-9 rounded-full shadow-inner ring-2 transition-transform duration-200 group-hover:scale-105 ${
                               active ? 'ring-yimory-coral ring-offset-2' : 'ring-yimory-border'
                             }`}
-                            style={{ background: swatch?.bg }}
+                            style={{ background: swatchBg ?? undefined }}
                           />
                           <span className="text-sm sm:text-base font-medium text-yimory-ink">
                             {opt.label}
