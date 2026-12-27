@@ -1,5 +1,10 @@
-import { Check, CheckCircle2, Edit2, Loader2, SmilePlus } from 'lucide-react';
+import { Check, CheckCircle2, Edit2, Loader2, Palette, SmilePlus, Sparkles } from 'lucide-react';
 import { useRef, useState } from 'react';
+import {
+  CLOCK_BG_PRESETS,
+  resolveClockLayerColors,
+  SOFT_PASTEL_SWATCHES,
+} from '../lib/clockPalettes';
 import type { Product, ProductField, VariantOption } from '../types/domain';
 import { SymbolPickerTray } from './SymbolPickerTray';
 
@@ -11,6 +16,7 @@ interface DynamicFieldsFormProps {
   readOnly: boolean;
   saveState: 'idle' | 'saving' | 'saved' | 'error';
   onChangeVariant: (key: string, value: string) => void;
+  onChangeVariantsBatch?: (updates: Record<string, string>) => void;
   onChangeField: (key: string, value: string) => void;
 }
 
@@ -62,12 +68,29 @@ export function DynamicFieldsForm({
   readOnly,
   saveState,
   onChangeVariant,
+  onChangeVariantsBatch,
   onChangeField,
 }: DynamicFieldsFormProps) {
   const variantRefs = useRef<(HTMLDivElement | null)[]>([]);
   const fieldRefs = useRef<(HTMLDivElement | null)[]>([]);
   const [openInsertTrayFieldKey, setOpenInsertTrayFieldKey] = useState<string | null>(null);
   const [overridePreselected, setOverridePreselected] = useState(false);
+  const [bgPickerTab, setBgPickerTab] = useState<'presets' | 'custom'>(() =>
+    selectedVariant?.bg_tone === 'custom_2layer' ? 'custom' : 'presets',
+  );
+
+  const isClockRing = product.layout_type === 'clock_ring';
+  const resolvedClockColors = resolveClockLayerColors(selectedVariant);
+
+  const applyVariantUpdates = (updates: Record<string, string>) => {
+    if (onChangeVariantsBatch) {
+      onChangeVariantsBatch(updates);
+    } else {
+      for (const [k, v] of Object.entries(updates)) {
+        onChangeVariant(k, v);
+      }
+    }
+  };
 
   const variants = product.variants ?? [];
   const decorationFieldKey = product.layout_config?.centerHeaderDecorationField ?? 'name_decoration';
@@ -215,6 +238,7 @@ export function DynamicFieldsForm({
           {unlockedVariants.map((variant, idx) => {
             const currentValue = selectedVariant[variant.key] ?? variant.default ?? '';
             const isColorGroup = hasColorSwatches(variant.options);
+            const isTwoLayerClockBg = isClockRing && variant.key === 'bg_tone';
 
             return (
               <div
@@ -226,14 +250,212 @@ export function DynamicFieldsForm({
               >
                 <div className="flex items-baseline gap-2">
                   <span className="text-base sm:text-lg font-semibold tracking-tight text-yimory-ink">
-                    {idx + 1}. {variant.label}.
+                    {idx + 1}. {isTwoLayerClockBg ? 'สีพื้นหลัง 2 ชั้น (ด้านนอก + หน้าปัดด้านใน).' : `${variant.label}.`}
                   </span>
                   <span className="text-sm text-yimory-muted">
-                    {isColorGroup ? 'เลือกสีที่ชอบ' : 'เลือกแบบที่ต้องการ'}
+                    {isTwoLayerClockBg
+                      ? 'เลือกคู่สีแนะนำ 10 เฉด หรือจับคู่สีเองได้'
+                      : isColorGroup
+                        ? 'เลือกสีที่ชอบ'
+                        : 'เลือกแบบที่ต้องการ'}
                   </span>
                 </div>
 
-                {isColorGroup ? (
+                {isTwoLayerClockBg ? (
+                  <div className="space-y-3">
+                    {/* Mode switcher: คู่สีแนะนำ 10 เฉด / เลือกสีเอง 2 ชั้น */}
+                    <div className="grid grid-cols-2 gap-2 rounded-2xl bg-yimory-sand/70 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setBgPickerTab('presets')}
+                        className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold transition ${
+                          bgPickerTab === 'presets'
+                            ? 'bg-white text-yimory-brown shadow-sm'
+                            : 'text-yimory-muted hover:text-yimory-ink'
+                        }`}
+                      >
+                        <Sparkles className="h-4 w-4 text-yimory-sun" />
+                        คู่สีแนะนำ (10 เฉด)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBgPickerTab('custom')}
+                        className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold transition ${
+                          bgPickerTab === 'custom'
+                            ? 'bg-white text-yimory-brown shadow-sm'
+                            : 'text-yimory-muted hover:text-yimory-ink'
+                        }`}
+                      >
+                        <Palette className="h-4 w-4 text-yimory-coral" />
+                        เลือกสีเอง 2 ชั้น
+                      </button>
+                    </div>
+
+                    {bgPickerTab === 'presets' ? (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {CLOCK_BG_PRESETS.map((preset) => {
+                          const active =
+                            selectedVariant?.bg_tone === preset.id ||
+                            (!selectedVariant?.bg_tone && preset.id === CLOCK_BG_PRESETS[0].id);
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              disabled={readOnly}
+                              onClick={() => {
+                                applyVariantUpdates({
+                                  bg_tone: preset.id,
+                                  bg_outer: preset.outerHex,
+                                  bg_inner: preset.innerHex,
+                                });
+                                if (idx + 1 < unlockedVariants.length) {
+                                  smoothScrollToElement(variantRefs.current[idx + 1]);
+                                } else if (fields.length > 0) {
+                                  smoothScrollToElement(fieldRefs.current[0]);
+                                }
+                              }}
+                              className={`group relative flex items-center gap-3 rounded-2xl border-2 px-3 py-3 text-left transition-all duration-200 hover:scale-[1.02] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60 ${
+                                active
+                                  ? 'border-yimory-coral bg-yimory-coral-soft/40 shadow-[0_6px_18px_rgba(226,137,113,0.16)] ring-2 ring-yimory-coral/15'
+                                  : 'border-yimory-border bg-white hover:border-yimory-ink/35 hover:shadow-soft'
+                              }`}
+                            >
+                              {/* Dual-layer circular swatch (Outer ring + Inner dial circle) */}
+                              <span
+                                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full shadow-inner ring-1 ring-black/10"
+                                style={{ backgroundColor: preset.outerHex }}
+                              >
+                                <span
+                                  className="h-5 w-5 rounded-full shadow-sm ring-1 ring-black/10"
+                                  style={{ backgroundColor: preset.innerHex }}
+                                />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-semibold text-yimory-ink">
+                                  {preset.nameTh}
+                                </p>
+                                <p className="truncate text-[11px] text-yimory-muted">
+                                  {preset.nameEn}
+                                </p>
+                              </div>
+                              {active && (
+                                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-yimory-coral text-white">
+                                  <Check className="h-3 w-3" />
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="space-y-4 rounded-2xl border border-yimory-border bg-yimory-bg/70 p-4">
+                        {/* Layer 1: Outer Background */}
+                        <div>
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-yimory-ink">
+                              ชั้นที่ 1: สีพื้นหลังด้านนอก
+                            </span>
+                            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-yimory-border bg-white px-2.5 py-1 text-xs font-medium text-yimory-ink">
+                              <input
+                                type="color"
+                                disabled={readOnly}
+                                value={resolvedClockColors.outerHex}
+                                onChange={(e) =>
+                                  applyVariantUpdates({
+                                    bg_tone: 'custom_2layer',
+                                    bg_outer: e.target.value,
+                                    bg_inner: resolvedClockColors.innerHex,
+                                  })
+                                }
+                                className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0"
+                              />
+                              <span>จิ้มสีเอง</span>
+                            </label>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {SOFT_PASTEL_SWATCHES.map((sw) => {
+                              const active =
+                                resolvedClockColors.outerHex.toLowerCase() === sw.hex.toLowerCase();
+                              return (
+                                <button
+                                  key={`outer-${sw.hex}`}
+                                  type="button"
+                                  disabled={readOnly}
+                                  title={sw.name}
+                                  onClick={() =>
+                                    applyVariantUpdates({
+                                      bg_tone: 'custom_2layer',
+                                      bg_outer: sw.hex,
+                                      bg_inner: resolvedClockColors.innerHex,
+                                    })
+                                  }
+                                  className={`h-8 w-8 rounded-full shadow-inner ring-2 transition hover:scale-110 active:scale-95 ${
+                                    active
+                                      ? 'ring-yimory-coral ring-offset-2'
+                                      : 'ring-black/10'
+                                  }`}
+                                  style={{ backgroundColor: sw.hex }}
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Layer 2: Inner Clock Dial */}
+                        <div className="border-t border-yimory-border/70 pt-3.5">
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-yimory-ink">
+                              ชั้นที่ 2: สีวงกลมหน้าปัดด้านใน
+                            </span>
+                            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-yimory-border bg-white px-2.5 py-1 text-xs font-medium text-yimory-ink">
+                              <input
+                                type="color"
+                                disabled={readOnly}
+                                value={resolvedClockColors.innerHex}
+                                onChange={(e) =>
+                                  applyVariantUpdates({
+                                    bg_tone: 'custom_2layer',
+                                    bg_outer: resolvedClockColors.outerHex,
+                                    bg_inner: e.target.value,
+                                  })
+                                }
+                                className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0"
+                              />
+                              <span>จิ้มสีเอง</span>
+                            </label>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {SOFT_PASTEL_SWATCHES.map((sw) => {
+                              const active =
+                                resolvedClockColors.innerHex.toLowerCase() === sw.hex.toLowerCase();
+                              return (
+                                <button
+                                  key={`inner-${sw.hex}`}
+                                  type="button"
+                                  disabled={readOnly}
+                                  title={sw.name}
+                                  onClick={() =>
+                                    applyVariantUpdates({
+                                      bg_tone: 'custom_2layer',
+                                      bg_outer: resolvedClockColors.outerHex,
+                                      bg_inner: sw.hex,
+                                    })
+                                  }
+                                  className={`h-8 w-8 rounded-full shadow-inner ring-2 transition hover:scale-110 active:scale-95 ${
+                                    active
+                                      ? 'ring-yimory-coral ring-offset-2'
+                                      : 'ring-black/10'
+                                  }`}
+                                  style={{ backgroundColor: sw.hex }}
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : isColorGroup ? (
                   <div
                     className={`grid gap-3 ${
                       variant.options.length > 2 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2'

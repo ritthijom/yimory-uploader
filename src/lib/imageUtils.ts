@@ -213,6 +213,12 @@ function buildOrderSummaryText(data: ExportUrlsResponse): string {
     const opt = variantDef.options?.find((o) => o.value === val);
     lines.push(`${variantDef.label} (${variantDef.key}): ${opt ? `${opt.label} [${val}]` : val ?? '-'}`);
   }
+  if (order.selected_variant?.bg_outer || order.selected_variant?.bg_inner) {
+    lines.push(
+      `สีพื้นหลังชั้นนอก (bg_outer): ${order.selected_variant.bg_outer ?? '-'}`,
+      `สีวงกลมหน้าปัดด้านใน (bg_inner): ${order.selected_variant.bg_inner ?? '-'}`,
+    );
+  }
 
   lines.push('', '--- CUSTOM FIELDS ---');
   for (const f of fields) {

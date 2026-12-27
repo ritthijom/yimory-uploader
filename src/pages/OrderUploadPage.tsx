@@ -211,6 +211,12 @@ export function OrderUploadPage() {
     scheduleAutoSave(next, fieldValues);
   };
 
+  const handleChangeVariantsBatch = (updates: Record<string, string>) => {
+    const next = { ...selectedVariant, ...updates };
+    setSelectedVariant(next);
+    scheduleAutoSave(next, fieldValues);
+  };
+
   const handleChangeField = (key: string, value: string) => {
     const next = { ...fieldValues, [key]: value };
     setFieldValues(next);
@@ -556,6 +562,7 @@ export function OrderUploadPage() {
                 readOnly={readOnly}
                 saveState={saveState}
                 onChangeVariant={handleChangeVariant}
+                onChangeVariantsBatch={handleChangeVariantsBatch}
                 onChangeField={handleChangeField}
               />
             </div>

@@ -1,4 +1,5 @@
 import { AlertTriangle, ArrowLeftRight, ImagePlus } from 'lucide-react';
+import { resolveClockLayerColors } from '../lib/clockPalettes';
 import { LOW_RES_THRESHOLD_PX } from '../lib/imageUtils';
 import type { OrderUpload, Product, ProductSlot } from '../types/domain';
 
@@ -85,9 +86,10 @@ export function SlotGrid({
       : 'bg-white ring-1 ring-yimory-border';
 
   // =========================================================================
-  // Layout 1: Clock Ring (กรอบรูปนาฬิกา 12 เดือน — 12 ช่องวงกลมรอบเข็มนาฬิกา)
+  // Layout 1: Clock Ring (กรอบรูปนาฬิกา 12 เดือน — พื้นหลัง 2 Layer + 12 ช่องวงกลม)
   // =========================================================================
   if (isClockRing) {
+    const clockColors = resolveClockLayerColors(selectedVariant);
     return (
       <div
         className={`mx-auto w-full max-w-lg rounded-2xl p-3.5 sm:p-5 transition-colors shadow-frame ${outerFrameClass}`}
@@ -95,7 +97,7 @@ export function SlotGrid({
       >
         <div
           className="flex flex-col items-center justify-between rounded-xl px-4 py-6 sm:px-7 sm:py-8 shadow-inner transition-colors duration-300"
-          style={{ backgroundColor: innerBgColor }}
+          style={{ backgroundColor: clockColors.outerHex }}
         >
           {/* Top Header */}
           <div className="w-full text-center">
@@ -114,8 +116,14 @@ export function SlotGrid({
             )}
           </div>
 
-          {/* Clock Dial with 12 Circular Photo Slots */}
+          {/* Clock Dial with Layer 2 Inner Circle + 12 Circular Photo Slots */}
           <div className="relative my-5 aspect-square w-full max-w-[380px]">
+            {/* Layer 2: วงกลมหน้าปัดด้านใน (เปลี่ยนสีอิสระจาก Layer 1) */}
+            <div
+              className="pointer-events-none absolute left-1/2 top-1/2 h-[72%] w-[72%] -translate-x-1/2 -translate-y-1/2 rounded-full shadow-inner ring-1 ring-black/5 transition-colors duration-300"
+              style={{ backgroundColor: clockColors.innerHex }}
+              aria-hidden="true"
+            />
             {/* Minimal Clock Hands (SVG in center) */}
             <svg
               viewBox="0 0 200 200"
