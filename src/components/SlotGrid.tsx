@@ -251,7 +251,7 @@ export function SlotGrid({
             )}
             {footerDateKey && (
               <p className="mt-1 truncate text-xs sm:text-sm tracking-[0.2em] text-yimory-muted">
-                {footerDate || 'DD.MM.YYYY'}
+                {footerDate || 'DD MMM YYYY'}
               </p>
             )}
           </div>
@@ -386,7 +386,7 @@ export function SlotGrid({
                     )}
                     {footerDateKey && (
                       <div className="truncate text-[10px] text-yimory-muted sm:text-xs">
-                        {footerDate || 'DD MMM, YY'}
+                        {footerDate || 'DD MMM YYYY'}
                       </div>
                     )}
                   </div>
