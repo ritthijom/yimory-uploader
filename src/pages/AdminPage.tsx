@@ -15,12 +15,14 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Stamp,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { AdminInstallButton } from '../components/AdminInstallButton';
 import { AdminOrderDetailDrawer } from '../components/AdminOrderDetailDrawer';
 import { AdminProductVariantsModal } from '../components/AdminProductVariantsModal';
+import { AdminWatermarkToolModal } from '../components/AdminWatermarkToolModal';
 import { AnimatedCheckmark } from '../components/AnimatedCheckmark';
 import { ScrollReveal } from '../components/ScrollReveal';
 import { StatusBadge } from '../components/StatusBadge';
@@ -122,9 +124,10 @@ export function AdminPage() {
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Create order modal & Product Variants modal
+  // Create order modal, Product Variants modal, Watermark Tool modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showVariantsModal, setShowVariantsModal] = useState(false);
+  const [showWatermarkModal, setShowWatermarkModal] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newProductId, setNewProductId] = useState('');
   const [newChannel, setNewChannel] = useState<OrderChannel>('FB');
@@ -569,6 +572,14 @@ export function AdminPage() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => setShowWatermarkModal(true)}
+              className="btn-secondary"
+            >
+              <Stamp className="h-4 w-4 text-yimory-coral" />
+              ติดลายน้ำ
+            </button>
+            <button
+              type="button"
               disabled={products.length === 0}
               onClick={() => setShowVariantsModal(true)}
               className="btn-secondary"
@@ -1011,6 +1022,11 @@ export function AdminPage() {
             }
           }}
         />
+      )}
+
+      {/* Admin Watermark Studio Modal */}
+      {showWatermarkModal && (
+        <AdminWatermarkToolModal onClose={() => setShowWatermarkModal(false)} />
       )}
 
       {/* Manage Product Variants Modal */}

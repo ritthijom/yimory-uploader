@@ -304,27 +304,77 @@ export async function exportOrderAsZip(
   }
 }
 
-/**
- * สร้างภาพดราฟต์สำหรับตรวจแบบ (Phase 2) โดยย่อความละเอียดสูงสุด 1600px
- * และประทับลายน้ำแนวทแยง "YIMORY • PREVIEW ONLY" ฝั่งเบราว์เซอร์ก่อนอัปโหลดขึ้น R2
- */
-export async function createWatermarkedProofBlob(
-  file: File,
-  watermarkText = 'YIMORY • PREVIEW ONLY',
-): Promise<{ blob: Blob; mimeType: string }> {
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์ดราฟต์ได้'));
-      el.src = objectUrl;
-    });
+export type WatermarkLayout = 'center' | 'tiled' | 'center_corners';
 
-    const maxDim = 1600;
-    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight, 1));
-    const width = Math.max(1, Math.round(img.naturalWidth * scale));
-    const height = Math.max(1, Math.round(img.naturalHeight * scale));
+export interface WatermarkOptions {
+  layout?: WatermarkLayout;
+  opacity?: number; // 0.1 - 1.0
+  scale?: number; // 0.3 - 0.95 (relative to min(width, height))
+  maxDim?: number | null; // null = original resolution
+}
+
+let cachedWatermarkImgPromise: Promise<HTMLImageElement | null> | null = null;
+
+function loadYimoryWatermarkImage(): Promise<HTMLImageElement | null> {
+  if (!cachedWatermarkImgPromise) {
+    cachedWatermarkImgPromise = new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => {
+        cachedWatermarkImgPromise = null;
+        resolve(null);
+      };
+      img.src = '/watermark-yimory.png';
+    });
+  }
+  return cachedWatermarkImgPromise;
+}
+
+/**
+ * ประทับลายน้ำ PNG จริงของ YIMORY (/watermark-yimory.png) ลงบนภาพฝั่งเบราว์เซอร์
+ * รองรับ 3 รูปแบบ: ตรากลางภาพ (center), ปูเต็มภาพ (tiled), และกลาง+4มุม (center_corners)
+ */
+export async function renderWatermarkedCanvas(
+  file: File,
+  options: WatermarkOptions = {},
+): Promise<HTMLCanvasElement> {
+  const {
+    layout = 'center',
+    opacity = 0.42,
+    scale = 0.62,
+    maxDim = 1600,
+  } = options;
+
+  let workingBlob: Blob = file;
+  if (isHeicFile(file)) {
+    const { default: heic2any } = await import('heic2any');
+    const converted = await heic2any({
+      blob: file,
+      toType: 'image/jpeg',
+      quality: 0.92,
+    });
+    workingBlob = Array.isArray(converted) ? converted[0] : converted;
+  }
+
+  const objectUrl = URL.createObjectURL(workingBlob);
+  try {
+    const [img, wmImg] = await Promise.all([
+      new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์ภาพได้'));
+        el.src = objectUrl;
+      }),
+      loadYimoryWatermarkImage(),
+    ]);
+
+    const resizeRatio =
+      maxDim && maxDim > 0
+        ? Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight, 1))
+        : 1;
+    const width = Math.max(1, Math.round(img.naturalWidth * resizeRatio));
+    const height = Math.max(1, Math.round(img.naturalHeight * resizeRatio));
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -334,44 +384,94 @@ export async function createWatermarkedProofBlob(
 
     ctx.drawImage(img, 0, 0, width, height);
 
-    // ประทับลายน้ำแนวทแยงแบบโปร่งแสง
     ctx.save();
-    const fontSize = Math.max(18, Math.round(Math.min(width, height) * 0.038));
-    ctx.font = `600 ${fontSize}px Inter, sans-serif`;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
-    ctx.strokeStyle = 'rgba(44, 42, 41, 0.22)';
-    ctx.lineWidth = Math.max(1, Math.round(fontSize * 0.04));
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+    ctx.globalAlpha = Math.max(0.1, Math.min(1, opacity));
 
-    ctx.translate(width / 2, height / 2);
-    ctx.rotate(-Math.PI / 6);
+    if (wmImg) {
+      const wmAspect = wmImg.naturalWidth / Math.max(wmImg.naturalHeight, 1);
+      const baseDim = Math.min(width, height);
 
-    const stepX = fontSize * 12;
-    const stepY = fontSize * 5.2;
-    const diag = Math.hypot(width, height);
-
-    for (let y = -diag; y <= diag; y += stepY) {
-      for (let x = -diag; x <= diag; x += stepX) {
-        ctx.strokeText(watermarkText, x, y);
-        ctx.fillText(watermarkText, x, y);
+      if (layout === 'center') {
+        const drawW = baseDim * scale;
+        const drawH = drawW / wmAspect;
+        ctx.drawImage(wmImg, (width - drawW) / 2, (height - drawH) / 2, drawW, drawH);
+      } else if (layout === 'center_corners') {
+        // ตราใหญ่ตรงกลาง
+        const centerW = baseDim * scale;
+        const centerH = centerW / wmAspect;
+        ctx.drawImage(
+          wmImg,
+          (width - centerW) / 2,
+          (height - centerH) / 2,
+          centerW,
+          centerH,
+        );
+        // ตราเล็ก 4 มุม
+        const cornerW = baseDim * Math.max(0.24, scale * 0.48);
+        const cornerH = cornerW / wmAspect;
+        const padX = width * 0.05;
+        const padY = height * 0.05;
+        const corners = [
+          [padX, padY],
+          [width - cornerW - padX, padY],
+          [padX, height - cornerH - padY],
+          [width - cornerW - padX, height - cornerH - padY],
+        ];
+        ctx.globalAlpha = Math.max(0.1, opacity * 0.8);
+        for (const [cx, cy] of corners) {
+          ctx.drawImage(wmImg, cx, cy, cornerW, cornerH);
+        }
+      } else {
+        // tiled: ปูลายซ้ำแบบสลับฟันปลาทั่วภาพ
+        const tileW = baseDim * Math.max(0.26, scale * 0.52);
+        const tileH = tileW / wmAspect;
+        const stepX = tileW * 1.18;
+        const stepY = tileH * 0.92;
+        let row = 0;
+        for (let y = -tileH * 0.3; y < height + tileH * 0.3; y += stepY) {
+          const offsetX = row % 2 === 1 ? stepX * 0.5 : 0;
+          for (let x = -tileW * 0.5 + offsetX; x < width + tileW * 0.5; x += stepX) {
+            ctx.drawImage(wmImg, x, y, tileW, tileH);
+          }
+          row += 1;
+        }
       }
+    } else {
+      // Fallback กรณีโหลดไฟล์รูปไม่ได้
+      const fontSize = Math.max(18, Math.round(Math.min(width, height) * 0.04));
+      ctx.font = `600 ${fontSize}px Inter, sans-serif`;
+      ctx.fillStyle = 'rgba(90, 64, 50, 0.45)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.translate(width / 2, height / 2);
+      ctx.rotate(-Math.PI / 6);
+      ctx.fillText('YIMORY • PREVIEW ONLY', 0, 0);
     }
+
     ctx.restore();
-
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (result) => {
-          if (result) resolve(result);
-          else reject(new Error('ไม่สามารถสร้างไฟล์ดราฟต์ติดลายน้ำได้'));
-        },
-        'image/jpeg',
-        0.86,
-      );
-    });
-
-    return { blob, mimeType: 'image/jpeg' };
+    return canvas;
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+/**
+ * สร้าง Blob ภาพดราฟต์ติดลายน้ำ YIMORY (ใช้ทั้งใน Phase 2 และเครื่องมือติดลายน้ำฝั่ง Admin)
+ */
+export async function createWatermarkedProofBlob(
+  file: File,
+  options?: WatermarkOptions,
+): Promise<{ blob: Blob; mimeType: string }> {
+  const canvas = await renderWatermarkedCanvas(file, options);
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (result) => {
+        if (result) resolve(result);
+        else reject(new Error('ไม่สามารถสร้างไฟล์ภาพติดลายน้ำได้'));
+      },
+      'image/jpeg',
+      0.88,
+    );
+  });
+  return { blob, mimeType: 'image/jpeg' };
 }
