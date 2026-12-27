@@ -43,9 +43,11 @@ export interface ProductLayoutConfig {
   rows?: number;
   aspectRatio?: string;
   exportOrder?: string;
+  brandCaption?: string;
   centerHeaderField?: string;
   centerHeaderDecorationField?: string;
   centerFooterTitleField?: string;
+  centerFooterQuoteField?: string;
   centerFooterDateField?: string;
 }
 
@@ -54,7 +56,7 @@ export interface Product {
   slug: string;
   name: string;
   is_active: boolean;
-  layout_type: 'grid_ring' | 'single_canvas' | 'calendar' | 'grid' | string;
+  layout_type: 'grid_ring' | 'clock_ring' | 'single_canvas' | 'calendar' | 'grid' | string;
   layout_config: ProductLayoutConfig;
   variants: ProductVariantDef[];
   created_at: string;
@@ -65,6 +67,7 @@ export interface GridArea {
   rowEnd: number;
   colStart: number;
   colEnd: number;
+  clockPosition?: number;
 }
 
 export interface ProductSlot {

@@ -36,7 +36,10 @@ export function SlotGrid({
 }: SlotGridProps) {
   const cols = product.layout_config?.cols ?? 1;
   const rows = product.layout_config?.rows ?? 1;
-  const isSingleCanvas = product.layout_type === 'single_canvas' || (cols === 1 && rows === 1);
+  const isClockRing = product.layout_type === 'clock_ring';
+  const isSingleCanvas =
+    !isClockRing && (product.layout_type === 'single_canvas' || (cols === 1 && rows === 1));
+
   const frameColorKey = selectedVariant?.frame_color ?? 'white';
   const frameColorOpt = product.variants
     ?.find((v) => v.key === 'frame_color')
@@ -50,9 +53,11 @@ export function SlotGrid({
     ?.options.find((o) => o.value === bgToneKey);
   const innerBgColor = bgToneOpt?.colorHex ?? SOFT_BG_TONE_HEX[bgToneKey] ?? '#FDFCFA';
 
+  const brandCaption = product.layout_config?.brandCaption ?? 'Y I M O R Y';
   const headerFieldKey = product.layout_config?.centerHeaderField;
   const decorationFieldKey = product.layout_config?.centerHeaderDecorationField;
   const footerTitleKey = product.layout_config?.centerFooterTitleField;
+  const footerQuoteKey = product.layout_config?.centerFooterQuoteField;
   const footerDateKey = product.layout_config?.centerFooterDateField;
 
   const headerText = headerFieldKey ? (fieldValues[headerFieldKey] ?? '').trim() : '';
@@ -64,6 +69,7 @@ export function SlotGrid({
         ? '♡'
         : rawDecoration;
   const footerTitle = footerTitleKey ? (fieldValues[footerTitleKey] ?? '').trim() : '';
+  const footerQuote = footerQuoteKey ? (fieldValues[footerQuoteKey] ?? '').trim() : '';
   const footerDate = footerDateKey ? (fieldValues[footerDateKey] ?? '').trim() : '';
 
   const formattedHeader = headerText
@@ -72,17 +78,188 @@ export function SlotGrid({
       : headerText
     : '';
 
+  const outerFrameClass = customFrameHex
+    ? 'ring-1 ring-black/15'
+    : isWoodFrame
+      ? 'bg-[#D8BE9E] ring-1 ring-[#C2A47E]'
+      : 'bg-white ring-1 ring-yimory-border';
+
+  // =========================================================================
+  // Layout 1: Clock Ring (กรอบรูปนาฬิกา 12 เดือน — 12 ช่องวงกลมรอบเข็มนาฬิกา)
+  // =========================================================================
+  if (isClockRing) {
+    return (
+      <div
+        className={`mx-auto w-full max-w-lg rounded-2xl p-3.5 sm:p-5 transition-colors shadow-frame ${outerFrameClass}`}
+        style={customFrameHex ? { backgroundColor: customFrameHex } : undefined}
+      >
+        <div
+          className="flex flex-col items-center justify-between rounded-xl px-4 py-6 sm:px-7 sm:py-8 shadow-inner transition-colors duration-300"
+          style={{ backgroundColor: innerBgColor }}
+        >
+          {/* Top Header */}
+          <div className="w-full text-center">
+            <p className="text-[10px] sm:text-xs font-medium tracking-[0.35em] text-yimory-muted/90">
+              {brandCaption}
+            </p>
+            <p className="mt-1.5 truncate text-2xl sm:text-3xl font-semibold tracking-tight text-yimory-ink">
+              {formattedHeader || (
+                <span className="font-normal text-yimory-muted/50">ชื่อน้อง</span>
+              )}
+            </p>
+            {footerTitleKey && (
+              <p className="mt-1 truncate text-[11px] sm:text-xs font-medium uppercase tracking-[0.22em] text-yimory-muted">
+                {footerTitle || 'MY FIRST YEAR'}
+              </p>
+            )}
+          </div>
+
+          {/* Clock Dial with 12 Circular Photo Slots */}
+          <div className="relative my-5 aspect-square w-full max-w-[380px]">
+            {/* Minimal Clock Hands (SVG in center) */}
+            <svg
+              viewBox="0 0 200 200"
+              className="pointer-events-none absolute inset-0 h-full w-full"
+              aria-hidden="true"
+            >
+              {/* Hour hand pointing ~10 o'clock */}
+              <line
+                x1="100"
+                y1="100"
+                x2="72"
+                y2="78"
+                stroke="#5A4032"
+                strokeWidth="3.6"
+                strokeLinecap="round"
+              />
+              {/* Minute hand pointing ~2 o'clock */}
+              <line
+                x1="100"
+                y1="100"
+                x2="136"
+                y2="77"
+                stroke="#5A4032"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+              />
+              {/* Center pin */}
+              <circle cx="100" cy="100" r="4.5" fill="#B5936B" />
+            </svg>
+
+            {slots.map((slot, index) => {
+              const clockPos = slot.grid_area?.clockPosition ?? (slot.sort_order || index + 1);
+              const angleDeg = (clockPos % 12) * 30 - 90;
+              const angleRad = (angleDeg * Math.PI) / 180;
+
+              // ตำแหน่งวงกลมรูปภาพ (รัศมี 40.5%) และตัวเลขบอกเดือนด้านใน (รัศมี 25%)
+              const photoX = 50 + 40.5 * Math.cos(angleRad);
+              const photoY = 50 + 40.5 * Math.sin(angleRad);
+              const numX = 50 + 25.5 * Math.cos(angleRad);
+              const numY = 50 + 25.5 * Math.sin(angleRad);
+
+              const upload = uploadsBySlotId.get(slot.id);
+              const isLowRes = Boolean(
+                upload &&
+                  ((upload.width && upload.width < LOW_RES_THRESHOLD_PX) ||
+                    (upload.height && upload.height < LOW_RES_THRESHOLD_PX)),
+              );
+              const isDuplicate = Boolean(upload && duplicateHashes.has(upload.file_hash));
+              const hasWarning = isLowRes || isDuplicate;
+              const isSwapSource = swapSourceSlotId === slot.id;
+              const isSwapTargetCandidate = Boolean(
+                swapSourceSlotId && swapSourceSlotId !== slot.id,
+              );
+
+              return (
+                <div key={slot.id}>
+                  {/* ตัวเลขหน้าปัดด้านใน (01..12) */}
+                  <span
+                    style={{ left: `${numX}%`, top: `${numY}%` }}
+                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 text-[10px] sm:text-xs font-medium tracking-wider text-yimory-muted"
+                  >
+                    {slot.label_display}
+                  </span>
+
+                  {/* ปุ่มวงกลมอัปโหลดรูปแต่ละชั่วโมง */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectSlot(slot)}
+                    style={{ left: `${photoX}%`, top: `${photoY}%` }}
+                    title={`ช่อง ${slot.label_display}`}
+                    className={`group absolute flex h-[17.5%] w-[17.5%] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-full border-2 transition-all duration-200 ease-out hover:z-10 hover:scale-110 active:scale-95 focus:outline-none ${
+                      isSwapSource
+                        ? 'z-10 border-yimory-coral ring-4 ring-yimory-coral/35 bg-yimory-coral-soft'
+                        : isSwapTargetCandidate
+                          ? 'border-dashed border-yimory-coral bg-yimory-coral-soft/40'
+                          : upload
+                            ? 'border-white bg-white shadow-md hover:border-yimory-coral'
+                            : 'border-dashed border-yimory-border bg-white/90 hover:border-yimory-coral hover:bg-yimory-coral-soft/35'
+                    }`}
+                  >
+                    {upload?.thumb_url ? (
+                      <img
+                        src={upload.thumb_url}
+                        alt={slot.label_display}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center justify-center text-yimory-muted/80">
+                        <ImagePlus className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                      </div>
+                    )}
+
+                    {hasWarning && (
+                      <span
+                        title={[
+                          isLowRes ? 'ภาพความละเอียดต่ำกว่า 800px' : '',
+                          isDuplicate ? 'พบภาพซ้ำกับช่องอื่นในออเดอร์นี้' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' • ')}
+                        className="absolute bottom-0 right-0 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-amber-950 shadow-sm"
+                      >
+                        <AlertTriangle className="h-2.5 w-2.5" />
+                      </span>
+                    )}
+
+                    {isSwapSource && (
+                      <span className="absolute inset-0 flex items-center justify-center bg-yimory-coral/35 text-white">
+                        <ArrowLeftRight className="h-4 w-4" />
+                      </span>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Bottom Footer Quote & Date */}
+          <div className="w-full text-center">
+            {footerQuoteKey && (
+              <p className="truncate text-sm sm:text-base italic text-yimory-ink/90">
+                {footerQuote || 'Every moment, a little more love.'}
+              </p>
+            )}
+            {footerDateKey && (
+              <p className="mt-1 truncate text-xs sm:text-sm tracking-[0.2em] text-yimory-muted">
+                {footerDate || 'DD.MM.YYYY'}
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // Layout 2: Grid Ring / Single Canvas (frame-12m, frame-pet-1slot, ฯลฯ)
+  // =========================================================================
   return (
     <div
       className={`mx-auto w-full rounded-2xl p-3 sm:p-5 transition-colors shadow-frame ${
         isSingleCanvas ? 'max-w-sm' : 'max-w-xl'
-      } ${
-        customFrameHex
-          ? 'ring-1 ring-black/15'
-          : isWoodFrame
-            ? 'bg-[#D8BE9E] ring-1 ring-[#C2A47E]'
-            : 'bg-white ring-1 ring-yimory-border'
-      }`}
+      } ${outerFrameClass}`}
       style={customFrameHex ? { backgroundColor: customFrameHex } : undefined}
     >
       <div
