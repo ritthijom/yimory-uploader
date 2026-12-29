@@ -29,7 +29,9 @@ import {
   type BillPaymentMethod,
   type BillSettings,
 } from '../lib/bill';
+import { sanitizePromptPayDigits } from '../lib/promptpay';
 import type { Product } from '../types/domain';
+import { PromptPayQrCard } from './PromptPayQrCard';
 
 interface AdminBillSummaryViewProps {
   products: Product[];
@@ -591,6 +593,24 @@ export function AdminBillSummaryView({
                 </div>
                 <div>
                   <label className="mb-1 block text-xs text-yimory-muted">
+                    เบอร์พร้อมเพย์ / เลขบัตรฯ (สำหรับสร้าง QR ล็อกยอด)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={settings.promptPayId}
+                    onChange={(e) => {
+                      setSettings((s) => ({
+                        ...s,
+                        promptPayId: sanitizePromptPayDigits(e.target.value).slice(0, 15),
+                      }));
+                    }}
+                    placeholder="เบอร์มือถือ 10 หลัก หรือเลขบัตรฯ 13 หลัก"
+                    className="input-minimal bg-white py-2 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-yimory-muted">
                     ข้อความปิดท้าย (โอนเงิน)
                   </label>
                   <input
@@ -738,6 +758,18 @@ export function AdminBillSummaryView({
               </button>
             </div>
           </div>
+
+          {/* PromptPay Locked-Amount QR Card (แสดงเมื่อเลือกโอนเงิน) */}
+          {paymentMethod === 'TRANSFER' && (
+            <PromptPayQrCard
+              promptPayId={settings.promptPayId}
+              accountName={settings.accountName}
+              amount={totals.grandTotal}
+              onChangePromptPayId={(nextId) =>
+                setSettings((s) => ({ ...s, promptPayId: nextId }))
+              }
+            />
+          )}
         </div>
       </div>
 

@@ -13,6 +13,7 @@ export interface BillSettings {
   bankName: string;
   accountNumber: string;
   accountName: string;
+  promptPayId: string;
   footerNote: string;
   codFooterNote: string;
   defaultShipping: number;
@@ -40,6 +41,7 @@ export const DEFAULT_BILL_SETTINGS: BillSettings = {
   bankName: 'ธนาคารคลิกซ์ (CLICK)',
   accountNumber: '1664646659',
   accountName: 'นายฤทธิกุล จ๋อมแก้ว',
+  promptPayId: '',
   footerNote: 'โอนแล้วแจ้งสลิป + ชื่อที่อยู่เบอร์โทรได้เลยครับ 🙏',
   codFooterNote: 'แจ้งชื่อ ที่อยู่ เบอร์โทรสำหรับจัดส่งได้เลยครับ 🙏',
   defaultShipping: 50,
