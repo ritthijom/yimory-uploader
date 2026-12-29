@@ -252,7 +252,14 @@ export function AdminOrderDetailDrawer({
               <button
                 type="button"
                 disabled={detail.uploads.length === 0 || exporting}
-                onClick={() => void onExportZip(orderCode)}
+                onClick={async () => {
+                  await onExportZip(orderCode);
+                  setDetail((prev) =>
+                    prev && prev.order.status === 'SUBMITTED'
+                      ? { ...prev, order: { ...prev.order, status: 'DRAFTING' } }
+                      : prev,
+                  );
+                }}
                 className="btn-primary px-4 py-1.5 text-xs"
               >
                 {exporting ? (

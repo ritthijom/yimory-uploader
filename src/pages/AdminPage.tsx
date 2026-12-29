@@ -395,6 +395,22 @@ export function AdminPage() {
       await exportOrderAsZip(exportData, (done, total) => {
         setExportProgress(`กำลังรวมไฟล์ ${done}/${total}...`);
       });
+
+      // เมื่อโหลด ZIP สำเร็จ หากออเดอร์ยังอยู่สถานะ SUBMITTED ให้เปลี่ยนเป็น DRAFTING (กำลังออกแบบ) อัตโนมัติเพื่อให้แจ้งเตือนหายไป
+      if (exportData.order.status === 'SUBMITTED') {
+        try {
+          const { order: updated } = await patchAdminOrder(session.access_token, orderCode, {
+            status: 'DRAFTING',
+          });
+          setOrders((prev) =>
+            prev.map((item) =>
+              item.order_code === orderCode ? { ...item, status: updated.status } : item,
+            ),
+          );
+        } catch {
+          // หากเปลี่ยนสถานะอัตโนมัติไม่สำเร็จ แอดมินยังเปลี่ยนเองจาก dropdown ได้
+        }
+      }
     } catch (err) {
       setDashboardError(err instanceof Error ? err.message : 'Export ZIP ไม่สำเร็จ');
     } finally {
