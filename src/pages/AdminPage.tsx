@@ -12,6 +12,7 @@ import {
   Loader2,
   LogOut,
   Plus,
+  Receipt,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -19,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { AdminBillSummaryModal } from '../components/AdminBillSummaryModal';
 import { AdminInstallButton } from '../components/AdminInstallButton';
 import { AdminOrderDetailDrawer } from '../components/AdminOrderDetailDrawer';
 import { AdminProductVariantsModal } from '../components/AdminProductVariantsModal';
@@ -184,10 +186,11 @@ export function AdminPage() {
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Create order modal, Product Variants modal, Watermark Tool modal
+  // Create order modal, Product Variants modal, Watermark Tool modal, Bill Summary modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showVariantsModal, setShowVariantsModal] = useState(false);
   const [showWatermarkModal, setShowWatermarkModal] = useState(false);
+  const [showBillModal, setShowBillModal] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newProductId, setNewProductId] = useState('');
   const [newChannel, setNewChannel] = useState<OrderChannel>('FB');
@@ -657,6 +660,14 @@ export function AdminPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowBillModal(true)}
+              className="btn-secondary"
+            >
+              <Receipt className="h-4 w-4 text-yimory-coral" />
+              สรุปยอด
+            </button>
             <button
               type="button"
               onClick={() => setShowWatermarkModal(true)}
@@ -1142,6 +1153,14 @@ export function AdminPage() {
               );
             }
           }}
+        />
+      )}
+
+      {/* Admin Bill Summary Modal */}
+      {showBillModal && (
+        <AdminBillSummaryModal
+          products={products}
+          onClose={() => setShowBillModal(false)}
         />
       )}
 
