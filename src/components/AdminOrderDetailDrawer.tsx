@@ -3,8 +3,10 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   Loader2,
   Trash2,
+  Truck,
   Upload,
   X,
 } from 'lucide-react';
@@ -13,6 +15,7 @@ import {
   confirmAdminProofUpload,
   deleteAdminOrder,
   fetchAdminOrderDetail,
+  patchAdminOrder,
   requestAdminProofUploadUrl,
 } from '../lib/api';
 import {
@@ -20,6 +23,11 @@ import {
   LOW_RES_THRESHOLD_PX,
   uploadBlobToPresignedUrl,
 } from '../lib/imageUtils';
+import {
+  buildShippedNotifyMessage,
+  COURIER_OPTIONS,
+  getTrackingUrl,
+} from '../lib/tracking';
 import {
   ORDER_STATUS_META,
   type CustomerOrderPayload,
@@ -68,6 +76,13 @@ export function AdminOrderDetailDrawer({
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [copiedShipping, setCopiedShipping] = useState(false);
 
+  // Tracking number state
+  const [carrier, setCarrier] = useState('flash');
+  const [trackingNumber, setTrackingNumber] = useState('');
+  const [savingTracking, setSavingTracking] = useState(false);
+  const [trackingSaved, setTrackingSaved] = useState(false);
+  const [copiedTrackingMsg, setCopiedTrackingMsg] = useState(false);
+
   // Phase 2: Proof upload state
   const proofInputRef = useRef<HTMLInputElement | null>(null);
   const [applyWatermark, setApplyWatermark] = useState(true);
@@ -86,7 +101,11 @@ export function AdminOrderDetailDrawer({
 
     fetchAdminOrderDetail(jwt, orderCode)
       .then((data) => {
-        if (!cancelled) setDetail(data);
+        if (!cancelled) {
+          setDetail(data);
+          setCarrier(data.order.field_values?.shipping_carrier || 'flash');
+          setTrackingNumber(data.order.field_values?.tracking_number || '');
+        }
       })
       .catch((err) => {
         if (!cancelled) {
@@ -163,6 +182,47 @@ export function AdminOrderDetailDrawer({
       setTimeout(() => setCopiedShipping(false), 2500);
     } catch {
       window.prompt('คัดลอกชื่อ-ที่อยู่จัดส่ง:', text);
+    }
+  };
+
+  const handleSaveTracking = async () => {
+    const cleanTracking = trackingNumber.trim();
+    if (!cleanTracking) return;
+    setSavingTracking(true);
+    setTrackingSaved(false);
+    try {
+      const { order } = await patchAdminOrder(jwt, orderCode, {
+        status: 'SHIPPED',
+        field_values: {
+          shipping_carrier: carrier,
+          tracking_number: cleanTracking,
+        },
+      });
+      setDetail((prev) => (prev ? { ...prev, order } : prev));
+      await onStatusChange(orderCode, 'SHIPPED');
+      setTrackingSaved(true);
+      setTimeout(() => setTrackingSaved(false), 3000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ไม่สามารถบันทึกเลขพัสดุได้');
+    } finally {
+      setSavingTracking(false);
+    }
+  };
+
+  const handleCopyShippedMessage = async () => {
+    if (!detail || !trackingNumber.trim()) return;
+    const msg = buildShippedNotifyMessage({
+      orderCode: detail.order.order_code,
+      customerName: detail.order.customer_name,
+      carrierKey: carrier,
+      trackingNumber: trackingNumber.trim(),
+    });
+    try {
+      await navigator.clipboard.writeText(msg);
+      setCopiedTrackingMsg(true);
+      setTimeout(() => setCopiedTrackingMsg(false), 2500);
+    } catch {
+      window.prompt('คัดลอกข้อความแจ้งเลขพัสดุ:', msg);
     }
   };
 
@@ -404,6 +464,90 @@ export function AdminOrderDetailDrawer({
                     ลูกค้ายังไม่ได้กรอกชื่อ-ที่อยู่จัดส่งในหน้าเว็บ
                   </p>
                 )}
+
+                {/* กรอกเลข Tracking พัสดุ */}
+                <div className="mt-4 border-t border-yimory-border/70 pt-3.5">
+                  <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-yimory-brown">
+                    <Truck className="h-4 w-4 text-yimory-coral" />
+                    <span>บันทึกเลขพัสดุ (Tracking Number)</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <select
+                      value={carrier}
+                      onChange={(e) => setCarrier(e.target.value)}
+                      className="input-minimal bg-white py-2 text-xs sm:text-sm"
+                    >
+                      {COURIER_OPTIONS.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={trackingNumber}
+                      onChange={(e) => setTrackingNumber(e.target.value)}
+                      placeholder="กรอกเลขพัสดุ เช่น TH0123456789"
+                      className="input-minimal bg-white py-2 font-mono text-xs sm:text-sm"
+                    />
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!trackingNumber.trim() || savingTracking}
+                      onClick={() => void handleSaveTracking()}
+                      className="btn-primary px-4 py-2 text-xs"
+                    >
+                      {savingTracking ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          กำลังบันทึก...
+                        </>
+                      ) : trackingSaved ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" />
+                          บันทึกแล้ว (จัดส่งแล้ว)
+                        </>
+                      ) : (
+                        <>
+                          <Truck className="h-3.5 w-3.5" />
+                          บันทึกเลขพัสดุ & จัดส่งแล้ว
+                        </>
+                      )}
+                    </button>
+
+                    {trackingNumber.trim() && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyShippedMessage()}
+                          className="btn-secondary px-3.5 py-2 text-xs"
+                        >
+                          {copiedTrackingMsg ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-emerald-600" />
+                              คัดลอกข้อความแล้ว
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              คัดลอกแจ้งลูกค้า
+                            </>
+                          )}
+                        </button>
+                        <a
+                          href={getTrackingUrl(carrier, trackingNumber)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-yimory-coral hover:underline"
+                        >
+                          เช็กเว็บขนส่ง
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      </>
+                    )}
+                  </div>
+                </div>
               </div>
 
               {/* Template Visual Preview */}

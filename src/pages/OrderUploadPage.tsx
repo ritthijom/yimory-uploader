@@ -5,11 +5,13 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  ExternalLink,
   Loader2,
   MapPin,
   MessageCircle,
   Send,
   Sparkles,
+  Truck,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -31,6 +33,7 @@ import {
   swapOrderSlots,
 } from '../lib/api';
 import { LOW_RES_THRESHOLD_PX } from '../lib/imageUtils';
+import { getCourierOption, getTrackingUrl } from '../lib/tracking';
 import type {
   CustomerOrderPayload,
   OrderUpload,
@@ -69,6 +72,7 @@ export function OrderUploadPage() {
   const [showIncompleteModal, setShowIncompleteModal] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedTracking, setCopiedTracking] = useState(false);
 
   useEffect(() => {
     if (!orderCode || !token) {
@@ -401,6 +405,73 @@ export function OrderUploadPage() {
               );
             }}
           />
+        )}
+
+        {/* Shipping Tracking Card (แสดงให้ลูกค้าเมื่อแอดมินกรอกเลขพัสดุแล้ว) */}
+        {order.field_values?.tracking_number && (
+          <ScrollReveal>
+            <div className="mb-6 rounded-2xl border-2 border-yimory-coral/45 bg-gradient-to-br from-white via-yimory-coral-soft/40 to-yimory-sun-soft/50 p-5 shadow-soft">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-yimory-coral text-white shadow-sm">
+                    <Truck className="h-6 w-6" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-yimory-coral">
+                      จัดส่งสินค้าเรียบร้อยแล้ว! 🚚✨
+                    </p>
+                    <h2 className="mt-0.5 text-lg font-semibold text-yimory-brown">
+                      {getCourierOption(order.field_values?.shipping_carrier).label}
+                    </h2>
+                    <p className="mt-1 font-mono text-base sm:text-lg font-bold tracking-wider text-yimory-ink">
+                      {order.field_values.tracking_number}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const code = order.field_values?.tracking_number ?? '';
+                      try {
+                        await navigator.clipboard.writeText(code);
+                        setCopiedTracking(true);
+                        setTimeout(() => setCopiedTracking(false), 2500);
+                      } catch {
+                        window.prompt('คัดลอกเลขพัสดุ:', code);
+                      }
+                    }}
+                    className="btn-secondary flex-1 sm:flex-initial"
+                  >
+                    {copiedTracking ? (
+                      <>
+                        <Check className="h-4 w-4 text-emerald-600" />
+                        คัดลอกเลขแล้ว
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" />
+                        คัดลอกเลขพัสดุ
+                      </>
+                    )}
+                  </button>
+                  <a
+                    href={getTrackingUrl(
+                      order.field_values?.shipping_carrier,
+                      order.field_values.tracking_number,
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn-primary flex-1 sm:flex-initial"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    เช็กสถานะพัสดุ
+                  </a>
+                </div>
+              </div>
+            </div>
+          </ScrollReveal>
         )}
 
         {/* Submitted Confirmation Banner */}

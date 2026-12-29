@@ -255,6 +255,7 @@ export function patchAdminOrder(
     customer_name?: string | null;
     external_ref?: string | null;
     customer_note?: string | null;
+    field_values?: Record<string, string>;
   },
 ): Promise<{ order: Order }> {
   return requestJson(`/api/admin/orders/${encodeURIComponent(orderCode)}`, {

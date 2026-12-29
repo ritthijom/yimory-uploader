@@ -83,6 +83,7 @@ interface PatchAdminOrderBody {
   customer_name?: string | null;
   external_ref?: string | null;
   customer_note?: string | null;
+  field_values?: Record<string, string>;
 }
 
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
@@ -112,6 +113,19 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (body.customer_name !== undefined) updates.customer_name = body.customer_name;
   if (body.external_ref !== undefined) updates.external_ref = body.external_ref;
   if (body.customer_note !== undefined) updates.customer_note = body.customer_note;
+
+  if (body.field_values && typeof body.field_values === 'object') {
+    const { data: currentOrder } = await auth.supabase
+      .from('orders')
+      .select('field_values')
+      .eq('order_code', orderCode)
+      .maybeSingle();
+
+    updates.field_values = {
+      ...((currentOrder?.field_values as Record<string, string> | null) ?? {}),
+      ...body.field_values,
+    };
+  }
 
   const { data: updated, error } = await auth.supabase
     .from('orders')
