@@ -1,4 +1,4 @@
-import { Calendar, Check, CheckCircle2, Edit2, Loader2, Palette, SmilePlus, Sparkles } from 'lucide-react';
+import { Check, CheckCircle2, Edit2, Loader2, Palette, SmilePlus, Sparkles } from 'lucide-react';
 import { useRef, useState } from 'react';
 import {
   CLOCK_BG_PRESETS,
@@ -7,6 +7,7 @@ import {
 } from '../lib/clockPalettes';
 import type { Product, ProductField, VariantOption } from '../types/domain';
 import { SymbolPickerTray } from './SymbolPickerTray';
+import { CalendarDatePicker } from './ui/calendar-picker';
 
 interface DynamicFieldsFormProps {
   product: Product;
@@ -31,46 +32,6 @@ const SWATCH_COLORS: Record<string, { bg: string }> = {
   soft_lavender: { bg: 'linear-gradient(135deg, #F6F2FB 0%, #E7DFF5 100%)' },
   custom: { bg: 'linear-gradient(135deg, #F7B538 0%, #E28971 50%, #C6A378 100%)' },
 };
-
-const SHORT_MONTHS_EN = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
-
-/** แปลงค่า YYYY-MM-DD จากปฏิทินเป็นรูปแบบมาตรฐาน YIMORY เช่น "20 Dec 2019" */
-function formatStandardDate(isoDate: string): string {
-  const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!match) return isoDate;
-  const year = Number(match[1]);
-  const monthIdx = Number(match[2]) - 1;
-  const day = Number(match[3]);
-  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return isoDate;
-  return `${day} ${SHORT_MONTHS_EN[monthIdx]} ${year}`;
-}
-
-/** แปลงค่าที่บันทึกไว้ เช่น "20 Dec 2019" กลับเป็น YYYY-MM-DD สำหรับ <input type="date"> */
-function parseStandardDateToIso(displayDate: string): string {
-  const trimmed = displayDate.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  const match = trimmed.match(/^(\d{1,2})\s+([A-Za-z]{3})[,.]?\s+(\d{4})$/);
-  if (!match) return '';
-  const day = Number(match[1]);
-  const monStr = match[2].toLowerCase();
-  const year = Number(match[3]);
-  const monthIdx = SHORT_MONTHS_EN.findIndex((m) => m.toLowerCase() === monStr);
-  if (monthIdx < 0 || day < 1 || day > 31) return '';
-  return `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
 
 function splitLabelAndHint(label: string): { main: string; hint: string | null } {
   const match = label.match(/^(.+?)\s*\((.+)\)$/);
@@ -716,37 +677,12 @@ export function DynamicFieldsForm({
                   className="input-minimal resize-none"
                 />
               ) : isDateField ? (
-                <div className="space-y-2.5 rounded-2xl border border-yimory-border bg-yimory-bg/60 p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm text-yimory-muted">
-                      <Calendar className="h-4 w-4 text-yimory-coral" />
-                      เลือกจากปฏิทิน ระบบจัดรูปแบบให้อัตโนมัติ (เช่น{' '}
-                      <strong className="font-semibold text-yimory-ink">20 Dec 2019</strong>)
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <input
-                      type="date"
-                      disabled={readOnly}
-                      value={parseStandardDateToIso(val)}
-                      onChange={(e) => {
-                        const iso = e.target.value;
-                        onChangeField(field.field_key, iso ? formatStandardDate(iso) : '');
-                      }}
-                      className="input-minimal bg-white"
-                    />
-                    <input
-                      id={`field-${field.field_key}`}
-                      type="text"
-                      disabled={readOnly}
-                      maxLength={field.max_length ?? undefined}
-                      value={val}
-                      onChange={(e) => onChangeField(field.field_key, e.target.value)}
-                      placeholder="เช่น 20 Dec 2019"
-                      className="input-minimal bg-white font-medium"
-                    />
-                  </div>
-                </div>
+                <CalendarDatePicker
+                  id={`field-${field.field_key}`}
+                  value={val}
+                  disabled={readOnly}
+                  onChange={(formatted) => onChangeField(field.field_key, formatted)}
+                />
               ) : (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">

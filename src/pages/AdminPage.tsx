@@ -104,11 +104,22 @@ function formatThaiDateTime(iso: string): string {
   });
 }
 
+function appendOpenExternalParam(urlStr: string): string {
+  try {
+    const u = new URL(urlStr);
+    u.searchParams.set('openExternalBrowser', '1');
+    return u.toString();
+  } catch {
+    return urlStr;
+  }
+}
+
 function buildCustomerInviteMessage(
   orderCode: string,
   fullUrl: string,
   customerName?: string | null,
 ): string {
+  const linkWithExternal = appendOpenExternalParam(fullUrl);
   const greeting = customerName?.trim()
     ? `สวัสดีค่ะ คุณ ${customerName.trim()} 💛✨`
     : 'สวัสดีค่ะ 💛✨';
@@ -116,7 +127,7 @@ function buildCustomerInviteMessage(
     greeting,
     `กดที่ลิงก์ด้านล่างเพื่อส่งรูปภาพและแจ้งรายละเอียดสำหรับกรอบรูปสั่งทำ (ออเดอร์ ${orderCode}) ได้เลยนะคะ 📸🖼️`,
     '',
-    fullUrl,
+    linkWithExternal,
     '',
     'หากติดปัญหาตรงไหนทักแชทสอบถามแอดมินได้ตลอดเลยค่ะ 🫶',
   ].join('\n');
