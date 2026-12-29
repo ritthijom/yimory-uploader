@@ -66,6 +66,7 @@ export function AdminOrderDetailDrawer({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [copiedShipping, setCopiedShipping] = useState(false);
 
   // Phase 2: Proof upload state
   const proofInputRef = useRef<HTMLInputElement | null>(null);
@@ -143,6 +144,25 @@ export function AdminOrderDetailDrawer({
       setTimeout(() => setCopiedSummary(false), 2500);
     } catch {
       window.prompt('คัดลอกข้อมูลสำหรับทีมออกแบบ:', text);
+    }
+  };
+
+  const handleCopyShipping = async () => {
+    if (!detail) return;
+    const fv = detail.order.field_values ?? {};
+    const lines = [
+      fv.shipping_name ? `ชื่อผู้รับ: ${fv.shipping_name}` : '',
+      fv.shipping_phone ? `เบอร์โทร: ${fv.shipping_phone}` : '',
+      fv.shipping_address ? `ที่อยู่: ${fv.shipping_address}` : '',
+    ].filter(Boolean);
+    if (lines.length === 0) return;
+    const text = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedShipping(true);
+      setTimeout(() => setCopiedShipping(false), 2500);
+    } catch {
+      window.prompt('คัดลอกชื่อ-ที่อยู่จัดส่ง:', text);
     }
   };
 
@@ -390,6 +410,56 @@ export function AdminOrderDetailDrawer({
                   })}
                 </dl>
               </div>
+
+              {/* Shipping Info (ข้อมูลจัดส่งจากลูกค้า) */}
+              {(detail.order.field_values?.shipping_name ||
+                detail.order.field_values?.shipping_phone ||
+                detail.order.field_values?.shipping_address) && (
+                <div className="card-minimal p-4">
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-medium uppercase tracking-wider text-yimory-muted">
+                      ข้อมูลสำหรับจัดส่ง (ลูกค้ากรอกไว้)
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyShipping()}
+                      className="btn-secondary px-3 py-1 text-xs"
+                    >
+                      {copiedShipping ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          คัดลอกแล้ว
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          คัดลอกที่อยู่จัดส่ง
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <dl className="divide-y divide-yimory-border/60 text-xs">
+                    <div className="flex justify-between gap-4 py-2">
+                      <dt className="text-yimory-muted">ชื่อ-นามสกุลผู้รับ</dt>
+                      <dd className="text-right font-medium text-yimory-ink">
+                        {detail.order.field_values?.shipping_name || '-'}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4 py-2">
+                      <dt className="text-yimory-muted">เบอร์โทรศัพท์</dt>
+                      <dd className="text-right font-medium text-yimory-ink">
+                        {detail.order.field_values?.shipping_phone || '-'}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4 py-2">
+                      <dt className="text-yimory-muted">ที่อยู่จัดส่ง</dt>
+                      <dd className="max-w-[65%] whitespace-pre-wrap text-right font-medium text-yimory-ink">
+                        {detail.order.field_values?.shipping_address || '-'}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              )}
 
               {/* Phase 2: Draft Proofs (order_proofs) */}
               <div className="card-minimal p-4">

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Copy,
   Loader2,
+  MapPin,
   MessageCircle,
   Send,
   Sparkles,
@@ -19,6 +20,7 @@ import { ProofReviewCard } from '../components/ProofReviewCard';
 import { ScrollReveal } from '../components/ScrollReveal';
 import { SlotGrid } from '../components/SlotGrid';
 import { StatusBadge } from '../components/StatusBadge';
+import { MotionConfettiOverlay } from '../components/ui/motion-confetti';
 import { UploadModal } from '../components/UploadModal';
 import { YimoryLoader } from '../components/YimoryLoader';
 import { YimoryLogo } from '../components/YimoryLogo';
@@ -567,6 +569,80 @@ export function OrderUploadPage() {
               />
             </div>
 
+            {/* Shipping Info Card (ชื่อผู้รับ • เบอร์โทร • ที่อยู่จัดส่ง — Auto-save อัตโนมัติ) */}
+            <div className="card-minimal p-5">
+              <div className="mb-4 flex items-center gap-2 border-b border-yimory-border/80 pb-3">
+                <MapPin className="h-5 w-5 text-yimory-coral" />
+                <div>
+                  <h2 className="text-lg font-semibold text-yimory-brown">
+                    ข้อมูลสำหรับจัดส่งสินค้า
+                  </h2>
+                  <p className="text-xs sm:text-sm text-yimory-muted">
+                    กรอกชื่อ-ที่อยู่และเบอร์โทรเพื่อให้ทางร้านจัดส่งได้ถูกต้อง (บันทึกอัตโนมัติ)
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="field-shipping_name"
+                    className="mb-1.5 block text-sm sm:text-base font-semibold text-yimory-ink"
+                  >
+                    ชื่อ-นามสกุลผู้รับ
+                  </label>
+                  <input
+                    id="field-shipping_name"
+                    type="text"
+                    disabled={readOnly}
+                    maxLength={100}
+                    value={fieldValues.shipping_name ?? ''}
+                    onChange={(e) => handleChangeField('shipping_name', e.target.value)}
+                    placeholder="เช่น คุณสมหญิง ใจดี"
+                    className="input-minimal"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="field-shipping_phone"
+                    className="mb-1.5 block text-sm sm:text-base font-semibold text-yimory-ink"
+                  >
+                    เบอร์โทรศัพท์
+                  </label>
+                  <input
+                    id="field-shipping_phone"
+                    type="tel"
+                    disabled={readOnly}
+                    maxLength={30}
+                    value={fieldValues.shipping_phone ?? ''}
+                    onChange={(e) => handleChangeField('shipping_phone', e.target.value)}
+                    placeholder="เช่น 081-234-5678"
+                    className="input-minimal"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="field-shipping_address"
+                    className="mb-1.5 block text-sm sm:text-base font-semibold text-yimory-ink"
+                  >
+                    ที่อยู่จัดส่ง (บ้านเลขที่ / ถนน / แขวง-ตำบล / เขต-อำเภอ / จังหวัด / รหัสไปรษณีย์)
+                  </label>
+                  <textarea
+                    id="field-shipping_address"
+                    rows={3}
+                    disabled={readOnly}
+                    maxLength={400}
+                    value={fieldValues.shipping_address ?? ''}
+                    onChange={(e) => handleChangeField('shipping_address', e.target.value)}
+                    placeholder="กรอกที่อยู่สำหรับจัดส่งพัสดุ..."
+                    className="input-minimal resize-none"
+                  />
+                </div>
+              </div>
+            </div>
+
             {!readOnly && (
               <div className="card-minimal p-5">
                 {submitError && (
@@ -720,7 +796,10 @@ export function OrderUploadPage() {
         </div>
       )}
 
-      {/* Post-Submit Success Pop-up with Messenger & LINE OA */}
+      {/* Rainbow Confetti Celebration Overlay */}
+      <MotionConfettiOverlay active={showSuccessModal} />
+
+      {/* Post-Submit Success Pop-up with YIMORY Logo, Confetti, Messenger & LINE OA */}
       {showSuccessModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-yimory-ink/45 p-4 backdrop-blur-[2px]"
@@ -739,13 +818,14 @@ export function OrderUploadPage() {
               <X className="h-5 w-5" />
             </button>
 
-            <div className="mx-auto mb-3 flex items-center justify-center gap-3">
-              <AnimatedCheckmark size="lg" />
+            <div className="mx-auto mb-3 flex flex-col items-center justify-center gap-2.5">
+              <YimoryLogo variant="full" size="md" />
+              <AnimatedCheckmark size="md" />
             </div>
 
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              ส่งรูปเรียบร้อยแล้ว!
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3.5 py-1 text-sm font-semibold text-emerald-700">
+              <CheckCircle2 className="h-4 w-4" />
+              ส่งรูปเรียบร้อยแล้ว! 🎉
             </div>
 
             <h3 className="mt-3 text-lg font-semibold text-yimory-brown">

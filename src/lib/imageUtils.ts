@@ -230,6 +230,20 @@ function buildOrderSummaryText(data: ExportUrlsResponse): string {
     lines.push(`หมายเหตุ (customer_note): ${order.customer_note}`);
   }
 
+  if (
+    order.field_values?.shipping_name ||
+    order.field_values?.shipping_phone ||
+    order.field_values?.shipping_address
+  ) {
+    lines.push(
+      '',
+      '--- SHIPPING INFO (ข้อมูลจัดส่ง) ---',
+      `ชื่อผู้รับ : ${order.field_values?.shipping_name || '-'}`,
+      `เบอร์โทร  : ${order.field_values?.shipping_phone || '-'}`,
+      `ที่อยู่    : ${order.field_values?.shipping_address || '-'}`,
+    );
+  }
+
   // เช็กรูปซ้ำจาก fileHash
   const hashCounts = new Map<string, number>();
   for (const file of files) {

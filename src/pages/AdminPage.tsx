@@ -104,6 +104,24 @@ function formatThaiDateTime(iso: string): string {
   });
 }
 
+function buildCustomerInviteMessage(
+  orderCode: string,
+  fullUrl: string,
+  customerName?: string | null,
+): string {
+  const greeting = customerName?.trim()
+    ? `สวัสดีค่ะ คุณ ${customerName.trim()} 💛✨`
+    : 'สวัสดีค่ะ 💛✨';
+  return [
+    greeting,
+    `กดที่ลิงก์ด้านล่างเพื่อส่งรูปภาพและแจ้งรายละเอียดสำหรับกรอบรูปสั่งทำ (ออเดอร์ ${orderCode}) ได้เลยนะคะ 📸🖼️`,
+    '',
+    fullUrl,
+    '',
+    'หากติดปัญหาตรงไหนทักแชทสอบถามแอดมินได้ตลอดเลยค่ะ 🫶',
+  ].join('\n');
+}
+
 export function AdminPage() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -140,6 +158,7 @@ export function AdminPage() {
   const [newSelectedVariant, setNewSelectedVariant] = useState<Record<string, string>>({});
   const [createdLink, setCreatedLink] = useState<{
     orderCode: string;
+    customerName?: string | null;
     fullUrl: string;
   } | null>(null);
   const [copiedNewLink, setCopiedNewLink] = useState(false);
@@ -279,7 +298,11 @@ export function AdminPage() {
       const fullUrl = `${window.location.origin}${res.uploadPath}`;
       saveCachedLink(res.order.order_code, res.uploadPath);
       setCachedLinks((prev) => ({ ...prev, [res.order.order_code]: res.uploadPath }));
-      setCreatedLink({ orderCode: res.order.order_code, fullUrl });
+      setCreatedLink({
+        orderCode: res.order.order_code,
+        customerName: res.order.customer_name,
+        fullUrl,
+      });
       setNewOrderCode('');
       setNewOrderDate(getTodayDateString());
       setNewCustomerName('');
@@ -296,12 +319,17 @@ export function AdminPage() {
 
   const handleCopyNewLink = async () => {
     if (!createdLink) return;
+    const message = buildCustomerInviteMessage(
+      createdLink.orderCode,
+      createdLink.fullUrl,
+      createdLink.customerName,
+    );
     try {
-      await navigator.clipboard.writeText(createdLink.fullUrl);
+      await navigator.clipboard.writeText(message);
       setCopiedNewLink(true);
       setTimeout(() => setCopiedNewLink(false), 2500);
     } catch {
-      window.prompt('คัดลอกลิงก์ส่งให้ลูกค้า:', createdLink.fullUrl);
+      window.prompt('คัดลอกข้อความพร้อมลิงก์ส่งให้ลูกค้า:', message);
     }
   };
 
@@ -309,14 +337,15 @@ export function AdminPage() {
     const path = order.upload_link_path || cachedLinks[order.order_code];
     if (!path) return;
     const fullUrl = path.startsWith('http') ? path : `${window.location.origin}${path}`;
+    const message = buildCustomerInviteMessage(order.order_code, fullUrl, order.customer_name);
     try {
-      await navigator.clipboard.writeText(fullUrl);
+      await navigator.clipboard.writeText(message);
       setCopiedRowCode(order.order_code);
       setTimeout(() => {
         setCopiedRowCode((cur) => (cur === order.order_code ? null : cur));
       }, 2200);
     } catch {
-      window.prompt(`คัดลอกลิงก์ออเดอร์ ${order.order_code}:`, fullUrl);
+      window.prompt(`คัดลอกข้อความพร้อมลิงก์ออเดอร์ ${order.order_code}:`, message);
     }
   };
 
