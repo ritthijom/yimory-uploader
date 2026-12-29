@@ -1,4 +1,4 @@
-export type BillPaymentMethod = 'TRANSFER' | 'COD' | 'SHOPEE_PAY';
+export type BillPaymentMethod = 'TRANSFER' | 'COD';
 
 export type BillHistoryStatus = 'PENDING' | 'PAID';
 
@@ -52,7 +52,6 @@ export const PAYMENT_METHOD_OPTIONS: {
 }[] = [
   { value: 'TRANSFER', label: 'โอนเงิน' },
   { value: 'COD', label: 'เก็บปลายทาง' },
-  { value: 'SHOPEE_PAY', label: 'Shopee Pay' },
 ];
 
 export function getPaymentMethodLabel(method: BillPaymentMethod): string {
@@ -82,7 +81,11 @@ export function loadBillHistory(): BillHistoryEntry[] {
     const raw = window.localStorage.getItem(BILL_HISTORY_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as BillHistoryEntry[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as BillHistoryEntry[]).map((entry) => ({
+      ...entry,
+      paymentMethod: entry.paymentMethod === 'COD' ? 'COD' : 'TRANSFER',
+    }));
   } catch {
     return [];
   }
@@ -180,7 +183,7 @@ export function buildBillMessage(params: {
       '',
       settings.footerNote,
     );
-  } else if (paymentMethod === 'COD') {
+  } else {
     lines.push(
       '',
       '-----------------------------------',
@@ -189,9 +192,6 @@ export function buildBillMessage(params: {
       '',
       settings.codFooterNote,
     );
-  } else if (paymentMethod === 'SHOPEE_PAY') {
-    // ไม่แสดงส่วนเลขบัญชี แสดงยอดรวม หมายเหตุ และช่องทาง Shopee Pay
-    lines.push('', 'ชำระผ่าน : Shopee Pay');
   }
 
   return lines.join('\n');

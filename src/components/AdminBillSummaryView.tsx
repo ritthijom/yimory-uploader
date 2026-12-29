@@ -36,6 +36,12 @@ interface AdminBillSummaryViewProps {
   onCreateOrderFromBill?: (prefill: { note: string; productName?: string }) => void;
 }
 
+function parseNumericInput(raw: string): number {
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return 0;
+  return parseInt(digits, 10) || 0;
+}
+
 function formatShortTime(iso: string): string {
   try {
     return new Date(iso).toLocaleDateString('th-TH', {
@@ -185,7 +191,7 @@ export function AdminBillSummaryView({
 
     const entry: BillHistoryEntry = {
       id: `bill_${Date.now()}`,
-      items: validItems.map((i) => ({ ...i })),
+      items: validItems.map((i) => ({ ...i, qty: Math.max(1, i.qty) })),
       shippingFee: Math.max(0, shippingFee),
       discount: Math.max(0, discount),
       paymentMethod,
@@ -317,13 +323,17 @@ export function AdminBillSummaryView({
                       x
                     </span>
                     <input
-                      type="number"
-                      min={1}
+                      type="text"
                       inputMode="numeric"
-                      value={item.qty}
+                      pattern="[0-9]*"
+                      value={item.qty === 0 ? '' : String(item.qty)}
                       onChange={(e) =>
-                        handleUpdateItem(item.id, { qty: Math.max(1, Number(e.target.value) || 1) })
+                        handleUpdateItem(item.id, { qty: parseNumericInput(e.target.value) })
                       }
+                      onBlur={() => {
+                        if (item.qty < 1) handleUpdateItem(item.id, { qty: 1 });
+                      }}
+                      placeholder="1"
                       aria-label="จำนวน"
                       className="input-minimal bg-white py-2.5 pl-6 pr-2 text-center text-sm tabular-nums"
                     />
@@ -335,16 +345,16 @@ export function AdminBillSummaryView({
                       ฿
                     </span>
                     <input
-                      type="number"
-                      min={0}
+                      type="text"
                       inputMode="numeric"
-                      value={item.price === 0 ? '' : item.price}
+                      pattern="[0-9]*"
+                      value={item.price === 0 ? '' : String(item.price)}
                       onChange={(e) =>
                         handleUpdateItem(item.id, {
-                          price: Math.max(0, Number(e.target.value) || 0),
+                          price: parseNumericInput(e.target.value),
                         })
                       }
-                      placeholder="ราคา"
+                      placeholder="0"
                       aria-label="ราคาต่อชิ้น (บาท)"
                       className="input-minimal bg-white py-2.5 pl-6 pr-2.5 text-right text-sm font-medium tabular-nums"
                     />
@@ -372,14 +382,15 @@ export function AdminBillSummaryView({
                 ค่าส่ง (บาท)
               </label>
               <input
-                type="number"
-                min={0}
+                type="text"
                 inputMode="numeric"
-                value={shippingFee}
+                pattern="[0-9]*"
+                value={shippingFee === 0 ? '' : String(shippingFee)}
                 onChange={(e) => {
-                  setShippingFee(Math.max(0, Number(e.target.value) || 0));
+                  setShippingFee(parseNumericInput(e.target.value));
                   setIsCustomEdited(false);
                 }}
+                placeholder="0"
                 className="input-minimal py-2.5 text-sm font-medium tabular-nums"
               />
               <div className="mt-2 flex flex-wrap gap-1.5">
@@ -408,12 +419,12 @@ export function AdminBillSummaryView({
                 ส่วนลด (บาท)
               </label>
               <input
-                type="number"
-                min={0}
+                type="text"
                 inputMode="numeric"
-                value={discount === 0 ? '' : discount}
+                pattern="[0-9]*"
+                value={discount === 0 ? '' : String(discount)}
                 onChange={(e) => {
-                  setDiscount(Math.max(0, Number(e.target.value) || 0));
+                  setDiscount(parseNumericInput(e.target.value));
                   setIsCustomEdited(false);
                 }}
                 placeholder="0"
@@ -422,12 +433,12 @@ export function AdminBillSummaryView({
             </div>
           </div>
 
-          {/* ช่องทางชำระ: โอนเงิน | เก็บปลายทาง | Shopee Pay */}
+          {/* ช่องทางชำระ: โอนเงิน | เก็บปลายทาง */}
           <div>
             <label className="mb-2 block text-xs sm:text-sm font-semibold text-yimory-ink">
               💰 ช่องทางชำระ
             </label>
-            <div className="grid grid-cols-3 gap-2 rounded-2xl bg-yimory-sand/75 p-1.5">
+            <div className="grid grid-cols-2 gap-2 rounded-2xl bg-yimory-sand/75 p-1.5">
               {PAYMENT_METHOD_OPTIONS.map((opt) => {
                 const active = paymentMethod === opt.value;
                 return (
@@ -439,22 +450,17 @@ export function AdminBillSummaryView({
                       setPaymentMethod(opt.value);
                       setIsCustomEdited(false);
                     }}
-                    className={`min-h-[44px] rounded-xl px-2 py-2 text-xs sm:text-sm font-semibold transition-all duration-200 active:scale-[0.97] ${
+                    className={`min-h-[44px] rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold transition-all duration-200 active:scale-[0.97] ${
                       active
                         ? 'bg-white text-yimory-ink shadow-sm ring-1 ring-yimory-coral/35'
                         : 'text-yimory-muted hover:text-yimory-ink'
                     }`}
                   >
-                    {opt.label}
+                    {opt.value === 'TRANSFER' ? '💳 โอนเงิน' : '🚚 เก็บปลายทาง'}
                   </button>
                 );
               })}
             </div>
-            {paymentMethod === 'SHOPEE_PAY' && (
-              <p className="mt-1.5 text-xs text-yimory-muted">
-                Shopee Pay จะแสดงเฉพาะยอดรวมและหมายเหตุ (ไม่แสดงเลขบัญชีธนาคาร)
-              </p>
-            )}
           </div>
 
           {/* COD Fee Input */}
@@ -465,16 +471,17 @@ export function AdminBillSummaryView({
               </label>
               <div className="flex flex-wrap items-center gap-2">
                 <input
-                  type="number"
-                  min={0}
+                  type="text"
                   inputMode="numeric"
-                  value={codFee}
+                  pattern="[0-9]*"
+                  value={codFee === 0 ? '' : String(codFee)}
                   onChange={(e) => {
-                    const val = Math.max(0, Number(e.target.value) || 0);
+                    const val = parseNumericInput(e.target.value);
                     setCodFee(val);
                     setSettings((s) => ({ ...s, defaultCodFee: val }));
                     setIsCustomEdited(false);
                   }}
+                  placeholder="0"
                   className="input-minimal w-28 bg-white py-2 text-sm font-semibold tabular-nums"
                 />
                 <div className="flex flex-wrap gap-1.5">
