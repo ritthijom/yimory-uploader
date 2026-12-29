@@ -2,92 +2,61 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   FileText,
-  Link2,
-  Loader2,
   PencilLine,
   Plus,
   Receipt,
   RotateCcw,
   Save,
   Settings2,
-  Sparkles,
   Trash2,
-  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { createAdminOrder, patchAdminOrder } from '../lib/api';
 import {
   buildBillMessage,
-  buildDefaultItemFromOrder,
   calculateBillTotals,
   formatBaht,
   getPaymentMethodLabel,
+  loadBillHistory,
   loadBillSettings,
-  parseOrderBill,
   PAYMENT_METHOD_OPTIONS,
+  saveBillHistory,
   saveBillSettings,
-  serializeOrderBill,
+  type BillHistoryEntry,
   type BillItem,
   type BillPaymentMethod,
   type BillSettings,
-  type SavedOrderBill,
 } from '../lib/bill';
-import {
-  ORDER_CHANNEL_OPTIONS,
-  type AdminOrderListItem,
-  type OrderChannel,
-  type Product,
-} from '../types/domain';
+import type { Product } from '../types/domain';
 
 interface AdminBillSummaryViewProps {
-  jwt: string;
   products: Product[];
-  orders: AdminOrderListItem[];
-  cachedLinks: Record<string, string>;
-  initialOrderCode: string | null;
-  onClearInitialOrder: () => void;
-  onOrderBillSaved: (orderCode: string, updatedFieldValues: Record<string, string>) => void;
-  onOrderCreatedWithBill: (result: {
-    orderCode: string;
-    uploadPath: string;
-    fullUrl: string;
-  }) => Promise<void>;
+  onCreateOrderFromBill?: (prefill: { note: string; productName?: string }) => void;
 }
 
-type OrderLinkMode = 'existing' | 'create';
-
-function getTodayDateString(): string {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
+function formatShortTime(iso: string): string {
+  try {
+    return new Date(iso).toLocaleDateString('th-TH', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
 }
 
 export function AdminBillSummaryView({
-  jwt,
   products,
-  orders,
-  cachedLinks,
-  initialOrderCode,
-  onClearInitialOrder,
-  onOrderBillSaved,
-  onOrderCreatedWithBill,
+  onCreateOrderFromBill,
 }: AdminBillSummaryViewProps) {
   const [settings, setSettings] = useState<BillSettings>(() => loadBillSettings());
-  const [linkMode, setLinkMode] = useState<OrderLinkMode>('existing');
-  const [selectedOrderCode, setSelectedOrderCode] = useState<string>('');
-  const [orderSearch, setOrderSearch] = useState<string>('');
+  const [history, setHistory] = useState<BillHistoryEntry[]>(() => loadBillHistory());
 
-  // Quick-create order fields (when linkMode === 'create')
-  const [newProductId, setNewProductId] = useState<string>(products[0]?.id ?? '');
-  const [newChannel, setNewChannel] = useState<OrderChannel>('FB');
-  const [newCustomerName, setNewCustomerName] = useState<string>('');
-  const [newOrderDate, setNewOrderDate] = useState<string>(() => getTodayDateString());
-
-  // Bill fields
+  // Bill fields (standalone — ไม่ผูก/ไม่สร้างออเดอร์จนกว่าลูกค้าจะโอนจริง)
   const [items, setItems] = useState<BillItem[]>([
     { id: 1, name: 'กรอบ 12 เดือน', qty: 1, price: 450 },
   ]);
@@ -96,7 +65,6 @@ export function AdminBillSummaryView({
   const [paymentMethod, setPaymentMethod] = useState<BillPaymentMethod>('TRANSFER');
   const [codFee, setCodFee] = useState<number>(() => loadBillSettings().defaultCodFee);
   const [note, setNote] = useState<string>('');
-  const [includeUploadLink, setIncludeUploadLink] = useState<boolean>(false);
 
   // Preview & editing
   const [customMessage, setCustomMessage] = useState<string>('');
@@ -104,92 +72,19 @@ export function AdminBillSummaryView({
   const [isEditingMessage, setIsEditingMessage] = useState<boolean>(false);
   const [showBankEditor, setShowBankEditor] = useState<boolean>(false);
 
-  // Action states
-  const [saving, setSaving] = useState<boolean>(false);
+  // Action feedback
   const [copiedOnly, setCopiedOnly] = useState<boolean>(false);
-  const [saveBanner, setSaveBanner] = useState<{
-    message: string;
-    uploadUrl?: string;
-  } | null>(null);
-  const [copiedUploadUrl, setCopiedUploadUrl] = useState<boolean>(false);
+  const [savedFeedback, setSavedFeedback] = useState<string | null>(null);
+  const [copiedHistoryId, setCopiedHistoryId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Ensure default product for create mode
-  useEffect(() => {
-    if (!newProductId && products.length > 0) {
-      setNewProductId(products[0].id);
-    }
-  }, [newProductId, products]);
-
-  // Persist bank/footer settings to localStorage
   useEffect(() => {
     saveBillSettings(settings);
   }, [settings]);
 
-  // Selected order object
-  const selectedOrder = useMemo(
-    () => orders.find((o) => o.order_code === selectedOrderCode) ?? null,
-    [orders, selectedOrderCode],
-  );
-
-  // Hydrate bill form from an order
-  const loadOrderIntoForm = (order: AdminOrderListItem) => {
-    setLinkMode('existing');
-    setSelectedOrderCode(order.order_code);
-    setErrorMsg(null);
-    setSaveBanner(null);
-
-    const saved = parseOrderBill(order.field_values);
-    if (saved) {
-      setItems(saved.items);
-      setShippingFee(saved.shippingFee);
-      setDiscount(saved.discount);
-      setPaymentMethod(saved.paymentMethod);
-      setCodFee(saved.codFee);
-      setNote(saved.note);
-      setIncludeUploadLink(saved.includeUploadLink);
-    } else {
-      const def = buildDefaultItemFromOrder(order, products);
-      setItems([{ id: Date.now(), name: def.name, qty: 1, price: 450 }]);
-      setShippingFee(settings.defaultShipping);
-      setDiscount(0);
-      setPaymentMethod(order.channel === 'SP' || order.channel === 'SHOPEE' ? 'SHOPEE_PAY' : 'TRANSFER');
-      setCodFee(settings.defaultCodFee);
-      setNote(def.note);
-      setIncludeUploadLink(false);
-    }
-    setIsCustomEdited(false);
-    setIsEditingMessage(false);
-  };
-
-  // Respond to 1-click "สรุปยอด" triggered from Orders list or Drawer
   useEffect(() => {
-    if (!initialOrderCode) return;
-    const match = orders.find((o) => o.order_code === initialOrderCode);
-    if (match) {
-      loadOrderIntoForm(match);
-    }
-    onClearInitialOrder();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialOrderCode, orders]);
-
-  const selectedOrderLink = useMemo(() => {
-    if (!selectedOrder) return null;
-    const path = selectedOrder.upload_link_path || cachedLinks[selectedOrder.order_code];
-    if (!path) return null;
-    return `${window.location.origin}${path}`;
-  }, [selectedOrder, cachedLinks]);
-
-  const filteredOrders = useMemo(() => {
-    const q = orderSearch.trim().toLowerCase();
-    if (!q) return orders.slice(0, 40);
-    return orders
-      .filter((o) => {
-        const hay = `${o.order_code} ${o.customer_name ?? ''} ${o.products?.name ?? ''} ${o.external_ref ?? ''}`.toLowerCase();
-        return hay.includes(q);
-      })
-      .slice(0, 40);
-  }, [orders, orderSearch]);
+    saveBillHistory(history);
+  }, [history]);
 
   const totals = useMemo(
     () =>
@@ -203,12 +98,6 @@ export function AdminBillSummaryView({
     [items, shippingFee, discount, paymentMethod, codFee],
   );
 
-  const previewUploadLink = useMemo(() => {
-    if (!includeUploadLink) return null;
-    if (linkMode === 'existing') return selectedOrderLink;
-    return '(ระบบจะแนบลิงก์ส่งรูปให้อัตโนมัติหลังกดสร้างออเดอร์)';
-  }, [includeUploadLink, linkMode, selectedOrderLink]);
-
   const generatedMessage = useMemo(
     () =>
       buildBillMessage({
@@ -219,17 +108,19 @@ export function AdminBillSummaryView({
         codFee,
         note,
         settings,
-        uploadLink: previewUploadLink,
-        orderCode: selectedOrder?.order_code ?? null,
       }),
-    [items, shippingFee, discount, paymentMethod, codFee, note, settings, previewUploadLink, selectedOrder],
+    [items, shippingFee, discount, paymentMethod, codFee, note, settings],
   );
 
   const finalMessage = isCustomEdited ? customMessage : generatedMessage;
 
+  const pendingCount = useMemo(
+    () => history.filter((h) => h.status === 'PENDING').length,
+    [history],
+  );
+
   const handleAddItem = (presetName = '', presetPrice = 450) => {
     setItems((prev) => {
-      // If there's a single empty row, fill it directly instead of adding blank clutter
       if (prev.length === 1 && !prev[0].name.trim() && presetName) {
         return [{ ...prev[0], name: presetName, price: presetPrice }];
       }
@@ -258,15 +149,11 @@ export function AdminBillSummaryView({
     setPaymentMethod('TRANSFER');
     setCodFee(settings.defaultCodFee);
     setNote('');
-    setIncludeUploadLink(false);
     setIsCustomEdited(false);
     setIsEditingMessage(false);
     setCustomMessage('');
-    setSaveBanner(null);
+    setSavedFeedback(null);
     setErrorMsg(null);
-    if (linkMode === 'create') {
-      setNewCustomerName('');
-    }
   };
 
   const copyTextSafe = async (text: string): Promise<boolean> => {
@@ -290,315 +177,65 @@ export function AdminBillSummaryView({
 
   const handleSaveAndCopy = async () => {
     setErrorMsg(null);
-    setSaveBanner(null);
-
     const validItems = items.filter((i) => i.name.trim());
     if (validItems.length === 0) {
       setErrorMsg('กรุณาระบุชื่อสินค้าอย่างน้อย 1 รายการ');
       return;
     }
 
-    const billPayload: SavedOrderBill = {
-      items: validItems,
+    const entry: BillHistoryEntry = {
+      id: `bill_${Date.now()}`,
+      items: validItems.map((i) => ({ ...i })),
       shippingFee: Math.max(0, shippingFee),
       discount: Math.max(0, discount),
       paymentMethod,
       codFee: Math.max(0, codFee),
       note: note.trim(),
-      includeUploadLink,
       grandTotal: totals.grandTotal,
-      updatedAt: new Date().toISOString(),
+      message: finalMessage,
+      status: 'PENDING',
+      createdAt: new Date().toISOString(),
     };
 
-    const serializedFields = serializeOrderBill(billPayload);
-
-    // Case 1: Quick bill without linking to any order -> copy directly
-    if (linkMode === 'existing' && !selectedOrder) {
-      await handleCopyOnly();
-      setSaveBanner({ message: 'คัดลอกข้อความสรุปยอดเรียบร้อยแล้ว! วางส่งในแชทได้เลย' });
-      return;
-    }
-
-    setSaving(true);
-    try {
-      if (linkMode === 'create') {
-        if (!newProductId) {
-          setErrorMsg('กรุณาเลือกสินค้า (Template) สำหรับเปิดออเดอร์ใหม่');
-          return;
-        }
-        const created = await createAdminOrder(jwt, {
-          productId: newProductId,
-          channel: newChannel,
-          orderDate: newOrderDate || undefined,
-          customerName: newCustomerName.trim() || undefined,
-          customerNote: note.trim() || undefined,
-          fieldValues: serializedFields,
-        });
-
-        const fullUrl = `${window.location.origin}${created.uploadPath}`;
-        const messageToCopy = isCustomEdited
-          ? customMessage.replace('(ระบบจะแนบลิงก์ส่งรูปให้อัตโนมัติหลังกดสร้างออเดอร์)', fullUrl)
-          : buildBillMessage({
-              items: validItems,
-              shippingFee,
-              discount,
-              paymentMethod,
-              codFee,
-              note,
-              settings,
-              uploadLink: includeUploadLink ? fullUrl : null,
-              orderCode: created.order.order_code,
-            });
-
-        await copyTextSafe(messageToCopy);
-        await onOrderCreatedWithBill({
-          orderCode: created.order.order_code,
-          uploadPath: created.uploadPath,
-          fullUrl,
-        });
-
-        // Switch smoothly into linked mode for the newly created order
-        setLinkMode('existing');
-        setSelectedOrderCode(created.order.order_code);
-        setSaveBanner({
-          message: `สร้างออเดอร์ ${created.order.order_code} + บันทึกบิลและคัดลอกเรียบร้อย!`,
-          uploadUrl: fullUrl,
-        });
-      } else if (selectedOrder) {
-        const { order: updatedOrder } = await patchAdminOrder(jwt, selectedOrder.order_code, {
-          field_values: serializedFields,
-        });
-        onOrderBillSaved(selectedOrder.order_code, updatedOrder.field_values);
-        await copyTextSafe(finalMessage);
-        setSaveBanner({
-          message: `บันทึกบิลลงออเดอร์ ${selectedOrder.order_code} และคัดลอกเรียบร้อย!`,
-          uploadUrl: selectedOrderLink ?? undefined,
-        });
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'ไม่สามารถบันทึกบิลลงระบบได้');
-    } finally {
-      setSaving(false);
-    }
+    setHistory((prev) => [entry, ...prev].slice(0, 50));
+    await copyTextSafe(finalMessage);
+    setSavedFeedback('บันทึกประวัติบิลและคัดลอกเรียบร้อย! วางส่งลูกค้าในแชทได้เลย');
+    setTimeout(() => setSavedFeedback(null), 3500);
   };
 
-  const recentBilledOrders = useMemo(
-    () =>
-      orders
-        .map((order) => ({ order, bill: parseOrderBill(order.field_values) }))
-        .filter((entry): entry is { order: AdminOrderListItem; bill: SavedOrderBill } => Boolean(entry.bill))
-        .slice(0, 6),
-    [orders],
-  );
+  const handleLoadFromHistory = (entry: BillHistoryEntry) => {
+    setItems(entry.items.map((it, idx) => ({ ...it, id: Date.now() + idx })));
+    setShippingFee(entry.shippingFee);
+    setDiscount(entry.discount);
+    setPaymentMethod(entry.paymentMethod);
+    setCodFee(entry.codFee);
+    setNote(entry.note);
+    setIsCustomEdited(false);
+    setIsEditingMessage(false);
+    setErrorMsg(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-  const primaryButtonLabel =
-    linkMode === 'create'
-      ? 'สร้างออเดอร์ + บันทึก & คัดลอกบิล'
-      : selectedOrder
-        ? 'บันทึกเข้าออเดอร์ + คัดลอกบิล'
-        : 'คัดลอกข้อความสรุปยอด';
+  const handleToggleHistoryStatus = (id: string) => {
+    setHistory((prev) =>
+      prev.map((h) =>
+        h.id === id ? { ...h, status: h.status === 'PAID' ? 'PENDING' : 'PAID' } : h,
+      ),
+    );
+  };
+
+  const handleDeleteHistory = (id: string) => {
+    setHistory((prev) => prev.filter((h) => h.id !== id));
+  };
+
+  const handleCopyHistoryMessage = async (entry: BillHistoryEntry) => {
+    await copyTextSafe(entry.message);
+    setCopiedHistoryId(entry.id);
+    setTimeout(() => setCopiedHistoryId((cur) => (cur === entry.id ? null : cur)), 2000);
+  };
 
   return (
     <div className="space-y-5">
-      {/* Top Order Link / Create Bar */}
-      <div className="card-minimal p-4 sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-yimory-coral-soft text-yimory-coral">
-              <Link2 className="h-4 w-4" />
-            </span>
-            <div>
-              <h2 className="text-sm sm:text-base font-semibold text-yimory-ink">
-                ผูกบิลกับออเดอร์ส่งรูป
-              </h2>
-              <p className="text-xs text-yimory-muted">
-                บันทึกยอดลงออเดอร์เดิม หรือเปิดออเดอร์ใหม่พร้อมแนบลิงก์ส่งรูปในทีเดียว
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-1 rounded-2xl bg-yimory-sand/80 p-1 sm:w-auto">
-            <button
-              type="button"
-              onClick={() => {
-                setLinkMode('existing');
-                setErrorMsg(null);
-              }}
-              className={`rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold transition ${
-                linkMode === 'existing'
-                  ? 'bg-white text-yimory-ink shadow-sm'
-                  : 'text-yimory-muted hover:text-yimory-ink'
-              }`}
-            >
-              ออเดอร์ที่มีอยู่
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setLinkMode('create');
-                setIncludeUploadLink(true);
-                setErrorMsg(null);
-              }}
-              className={`rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold transition ${
-                linkMode === 'create'
-                  ? 'bg-white text-yimory-coral shadow-sm'
-                  : 'text-yimory-muted hover:text-yimory-ink'
-              }`}
-            >
-              + เปิดออเดอร์ใหม่
-            </button>
-          </div>
-        </div>
-
-        {linkMode === 'existing' ? (
-          <div className="mt-4 space-y-2.5">
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-              <div className="sm:col-span-5">
-                <input
-                  type="text"
-                  value={orderSearch}
-                  onChange={(e) => setOrderSearch(e.target.value)}
-                  placeholder="พิมพ์ค้นหารหัสออเดอร์ / ชื่อลูกค้า..."
-                  className="input-minimal py-2.5 text-sm"
-                />
-              </div>
-              <div className="sm:col-span-7">
-                <select
-                  value={selectedOrderCode}
-                  onChange={(e) => {
-                    const code = e.target.value;
-                    if (!code) {
-                      setSelectedOrderCode('');
-                      setIncludeUploadLink(false);
-                      return;
-                    }
-                    const match = orders.find((o) => o.order_code === code);
-                    if (match) loadOrderIntoForm(match);
-                  }}
-                  className="input-minimal py-2.5 text-sm"
-                >
-                  <option value="">— ไม่ผูกออเดอร์ (สรุปยอดด่วนอย่างเดียว) —</option>
-                  {filteredOrders.map((o) => {
-                    const saved = parseOrderBill(o.field_values);
-                    return (
-                      <option key={o.id} value={o.order_code}>
-                        {o.order_code} • {o.customer_name || 'ไม่ระบุชื่อ'} • {o.products?.name ?? ''}
-                        {saved ? ` [บิล ฿${formatBaht(saved.grandTotal)}]` : ''}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-            </div>
-
-            {selectedOrder && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-yimory-coral/35 bg-yimory-coral-soft/50 px-3.5 py-2.5 text-xs sm:text-sm">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono font-semibold text-yimory-ink">
-                    {selectedOrder.order_code}
-                  </span>
-                  <span className="text-yimory-brown">
-                    {selectedOrder.customer_name || 'ไม่ระบุชื่อลูกค้า'}
-                  </span>
-                  <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-yimory-muted">
-                    {selectedOrder.channel}
-                  </span>
-                  {parseOrderBill(selectedOrder.field_values) && (
-                    <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-                      บันทึกบิลไว้แล้ว
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedOrderCode('');
-                    setIncludeUploadLink(false);
-                  }}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-yimory-muted hover:text-yimory-coral"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  ยกเลิกการผูก
-                </button>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="mt-4 grid grid-cols-1 gap-3 rounded-2xl border border-yimory-coral/30 bg-yimory-coral-soft/35 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-yimory-ink">
-                สินค้า (Template)
-              </label>
-              <select
-                value={newProductId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setNewProductId(id);
-                  const prod = products.find((p) => p.id === id);
-                  if (prod && items.length === 1 && (!items[0].name.trim() || items[0].name === 'กรอบ 12 เดือน')) {
-                    setItems([{ ...items[0], name: prod.name }]);
-                    setIsCustomEdited(false);
-                  }
-                }}
-                className="input-minimal bg-white py-2 text-sm"
-              >
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-yimory-ink">
-                ช่องทางสั่งซื้อ
-              </label>
-              <select
-                value={newChannel}
-                onChange={(e) => {
-                  const ch = e.target.value as OrderChannel;
-                  setNewChannel(ch);
-                  if (ch === 'SP' || ch === 'SHOPEE') {
-                    setPaymentMethod('SHOPEE_PAY');
-                    setIsCustomEdited(false);
-                  }
-                }}
-                className="input-minimal bg-white py-2 text-sm"
-              >
-                {ORDER_CHANNEL_OPTIONS.map((ch) => (
-                  <option key={ch.value} value={ch.value}>
-                    {ch.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-yimory-ink">
-                ชื่อลูกค้า (แชท/ชื่อเล่น)
-              </label>
-              <input
-                type="text"
-                value={newCustomerName}
-                onChange={(e) => setNewCustomerName(e.target.value)}
-                placeholder="เช่น คุณเมย์"
-                className="input-minimal bg-white py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-yimory-ink">
-                วันที่เปิดงาน
-              </label>
-              <input
-                type="date"
-                value={newOrderDate}
-                onChange={(e) => setNewOrderDate(e.target.value)}
-                className="input-minimal bg-white py-2 text-sm"
-              />
-            </div>
-          </div>
-        )}
-      </div>
-
       {/* Main 2-Column Workspace: Left Form + Right Live Dark Preview */}
       <div className="grid gap-5 lg:grid-cols-12 lg:items-start">
         {/* Left: สร้างบิลขาย Form */}
@@ -606,14 +243,19 @@ export function AdminBillSummaryView({
           <div className="flex items-center justify-between gap-2 border-b border-yimory-border/80 pb-3.5">
             <div className="flex items-center gap-2">
               <Receipt className="h-5 w-5 text-yimory-coral" />
-              <h2 className="text-base sm:text-lg font-semibold text-yimory-ink">
-                สร้างบิลขาย
-              </h2>
+              <div>
+                <h2 className="text-base sm:text-lg font-semibold text-yimory-ink">
+                  สร้างบิลขาย / สรุปยอด
+                </h2>
+                <p className="text-xs text-yimory-muted">
+                  สร้างแยกจากคิวออเดอร์ ส่งยอดให้ลูกค้าก่อน ค่อยเปิดออเดอร์เมื่อโอนจริง
+                </p>
+              </div>
             </div>
             <button
               type="button"
               onClick={handleResetForm}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 py-1.5 text-xs sm:text-sm font-medium text-yimory-muted transition hover:bg-yimory-sand hover:text-yimory-ink active:scale-95"
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs sm:text-sm font-medium text-yimory-muted transition hover:bg-yimory-sand hover:text-yimory-ink active:scale-95"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               ล้างฟอร์ม
@@ -876,29 +518,6 @@ export function AdminBillSummaryView({
             />
           </div>
 
-          {/* Toggle: แนบลิงก์ส่งรูปในบิล */}
-          {(linkMode === 'create' || selectedOrderLink) && (
-            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-yimory-border bg-yimory-bg/70 px-4 py-3 transition hover:border-yimory-coral/50">
-              <div>
-                <p className="text-xs sm:text-sm font-semibold text-yimory-ink">
-                  แนบลิงก์ส่งรูปลูกค้าไว้ท้ายบิล
-                </p>
-                <p className="text-[11px] text-yimory-muted">
-                  ลูกค้ากดส่งรูปต่อจากข้อความสรุปยอดได้เลยในแชทเดียว
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={includeUploadLink}
-                onChange={(e) => {
-                  setIncludeUploadLink(e.target.checked);
-                  setIsCustomEdited(false);
-                }}
-                className="h-5 w-5 shrink-0 rounded border-yimory-border accent-yimory-coral"
-              />
-            </label>
-          )}
-
           {/* Collapsible Bank & Footer Settings */}
           <div className="rounded-2xl border border-yimory-border bg-yimory-bg/60 p-3.5">
             <button
@@ -996,7 +615,7 @@ export function AdminBillSummaryView({
           </div>
         </div>
 
-        {/* Right: ตัวอย่างบิลขาย (Dark High-Contrast Card matching screenshot) */}
+        {/* Right: ตัวอย่างบิลขาย (Dark High-Contrast Card) */}
         <div className="card-minimal space-y-4 p-4 sm:p-5 lg:sticky lg:top-20 lg:col-span-5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -1065,35 +684,10 @@ export function AdminBillSummaryView({
             </div>
           )}
 
-          {saveBanner && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-xs sm:text-sm text-emerald-900">
-              <div className="flex items-start gap-2 font-medium">
-                <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                <span>{saveBanner.message}</span>
-              </div>
-              {saveBanner.uploadUrl && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await copyTextSafe(saveBanner.uploadUrl!);
-                    setCopiedUploadUrl(true);
-                    setTimeout(() => setCopiedUploadUrl(false), 2000);
-                  }}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-white px-3 py-1 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
-                >
-                  {copiedUploadUrl ? (
-                    <>
-                      <Check className="h-3.5 w-3.5" />
-                      คัดลอกลิงก์แล้ว
-                    </>
-                  ) : (
-                    <>
-                      <Link2 className="h-3.5 w-3.5" />
-                      คัดลอกเฉพาะลิงก์ส่งรูป
-                    </>
-                  )}
-                </button>
-              )}
+          {savedFeedback && (
+            <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-emerald-900">
+              <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              <span>{savedFeedback}</span>
             </div>
           )}
 
@@ -1101,31 +695,11 @@ export function AdminBillSummaryView({
           <div className="space-y-2.5 pt-1">
             <button
               type="button"
-              disabled={saving}
               onClick={() => void handleSaveAndCopy()}
               className="btn-primary min-h-[48px] w-full rounded-2xl py-3.5 text-sm sm:text-base font-semibold"
             >
-              {saving ? (
-                <>
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                  กำลังบันทึก...
-                </>
-              ) : linkMode === 'create' ? (
-                <>
-                  <Sparkles className="h-5 w-5" />
-                  {primaryButtonLabel}
-                </>
-              ) : selectedOrder ? (
-                <>
-                  <Save className="h-5 w-5" />
-                  {primaryButtonLabel}
-                </>
-              ) : (
-                <>
-                  <Copy className="h-5 w-5" />
-                  {primaryButtonLabel}
-                </>
-              )}
+              <Save className="h-5 w-5" />
+              บันทึกประวัติ + คัดลอกบิลขาย
             </button>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -1160,41 +734,118 @@ export function AdminBillSummaryView({
         </div>
       </div>
 
-      {/* Recent Billed Orders (Quick Recall) */}
-      {recentBilledOrders.length > 0 && (
+      {/* Standalone Bill History (separate from Orders queue — convert to Order only when paid!) */}
+      {history.length > 0 && (
         <div className="card-minimal p-4 sm:p-5">
-          <h3 className="mb-3 text-sm font-semibold text-yimory-ink">
-            ออเดอร์ที่บันทึกบิลล่าสุด (แตะเพื่อเรียกดู / แก้ไข)
-          </h3>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {recentBilledOrders.map(({ order, bill }) => (
-              <button
-                key={order.id}
-                type="button"
-                onClick={() => loadOrderIntoForm(order)}
-                className={`flex items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition active:scale-[0.98] ${
-                  selectedOrderCode === order.order_code
-                    ? 'border-yimory-coral bg-yimory-coral-soft/55'
-                    : 'border-yimory-border bg-yimory-bg/50 hover:border-yimory-coral/50 hover:bg-white'
-                }`}
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-mono text-xs font-semibold text-yimory-ink">
-                    {order.order_code}
-                  </p>
-                  <p className="truncate text-sm font-medium text-yimory-brown">
-                    {order.customer_name || order.products?.name || '-'}
-                  </p>
-                  <p className="truncate text-[11px] text-yimory-muted">
-                    {getPaymentMethodLabel(bill.paymentMethod)}
-                    {bill.note ? ` • ${bill.note}` : ''}
-                  </p>
-                </div>
-                <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-700 tabular-nums">
-                  ฿{formatBaht(bill.grandTotal)}
+          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 text-yimory-coral" />
+              <h3 className="text-sm sm:text-base font-semibold text-yimory-ink">
+                ประวัติบิลที่ส่งล่าสุด
+              </h3>
+              {pendingCount > 0 && (
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                  รอโอน {pendingCount} รายการ
                 </span>
-              </button>
-            ))}
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm('ล้างประวัติบิลทั้งหมดบนอุปกรณ์นี้?')) {
+                  setHistory([]);
+                }
+              }}
+              className="text-xs font-medium text-yimory-muted hover:text-rose-600"
+            >
+              ล้างประวัติทั้งหมด
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {history.map((entry) => {
+              const title = entry.items.map((i) => (i.qty > 1 ? `${i.name} x${i.qty}` : i.name)).join(', ');
+              const isPaid = entry.status === 'PAID';
+              const isCopied = copiedHistoryId === entry.id;
+
+              return (
+                <div
+                  key={entry.id}
+                  className="flex flex-col justify-between gap-3 rounded-2xl border border-yimory-border bg-yimory-bg/55 p-3.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-yimory-ink">{title}</p>
+                      {entry.note && (
+                        <p className="mt-0.5 truncate text-xs text-yimory-brown">
+                          หมายเหตุ: {entry.note}
+                        </p>
+                      )}
+                      <p className="mt-1 text-[11px] text-yimory-muted">
+                        {formatShortTime(entry.createdAt)} • {getPaymentMethodLabel(entry.paymentMethod)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-700 tabular-nums">
+                        ฿{formatBaht(entry.grandTotal)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleHistoryStatus(entry.id)}
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                          isPaid
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                        }`}
+                      >
+                        {isPaid ? '✓ โอนแล้ว' : 'รอโอน'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-yimory-border/70 pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyHistoryMessage(entry)}
+                      className="inline-flex items-center gap-1 rounded-full border border-yimory-border bg-white px-3 py-1.5 text-xs font-medium text-yimory-ink transition hover:border-yimory-coral hover:text-yimory-coral"
+                    >
+                      {isCopied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                      {isCopied ? 'คัดลอกแล้ว' : 'คัดลอก'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleLoadFromHistory(entry)}
+                      className="inline-flex items-center gap-1 rounded-full border border-yimory-border bg-white px-3 py-1.5 text-xs font-medium text-yimory-ink transition hover:bg-yimory-sand/70"
+                    >
+                      โหลดแก้
+                    </button>
+                    {onCreateOrderFromBill && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onCreateOrderFromBill({
+                            note: entry.note,
+                            productName: entry.items[0]?.name,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-full bg-yimory-coral-soft px-3 py-1.5 text-xs font-semibold text-yimory-coral transition hover:bg-yimory-coral hover:text-white"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        เปิดออเดอร์
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteHistory(entry.id)}
+                      className="ml-auto rounded-lg p-1.5 text-yimory-muted hover:bg-rose-50 hover:text-rose-600"
+                      aria-label="ลบบิลนี้"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

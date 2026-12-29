@@ -38,7 +38,6 @@ import {
   fetchAdminProducts,
   patchAdminOrder,
 } from '../lib/api';
-import { formatBaht, getPaymentMethodLabel, parseOrderBill } from '../lib/bill';
 import { exportOrderAsZip } from '../lib/imageUtils';
 import { getSupabaseClient } from '../lib/supabaseClient';
 import {
@@ -190,7 +189,6 @@ export function AdminPage() {
 
   // Main Admin Tabs & Modals
   const [activeTab, setActiveTab] = useState<'orders' | 'bill'>('orders');
-  const [billTargetOrderCode, setBillTargetOrderCode] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showVariantsModal, setShowVariantsModal] = useState(false);
   const [showWatermarkModal, setShowWatermarkModal] = useState(false);
@@ -518,11 +516,18 @@ export function AdminPage() {
 
   const submittedCount = orders.filter((o) => o.status === 'SUBMITTED').length;
 
-  const handleOpenOrderBill = (orderCode: string) => {
-    setSelectedOrderCode(null);
-    setBillTargetOrderCode(orderCode);
-    setActiveTab('bill');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const handleOpenCreateOrderFromBill = (prefill: { note: string; productName?: string }) => {
+    setCreatedLink(null);
+    if (prefill.note) setNewCustomerNote(prefill.note);
+    if (prefill.productName) {
+      const matched = products.find((p) =>
+        p.name.toLowerCase().includes(prefill.productName!.toLowerCase()) ||
+        prefill.productName!.toLowerCase().includes(p.name.toLowerCase()),
+      );
+      if (matched) setNewProductId(matched.id);
+    }
+    setActiveTab('orders');
+    setShowCreateModal(true);
   };
 
   return (
@@ -588,26 +593,8 @@ export function AdminPage() {
       <main className="mx-auto max-w-6xl px-4 pt-5 sm:px-6 sm:pt-6">
         {activeTab === 'bill' ? (
           <AdminBillSummaryView
-            jwt={session.access_token}
             products={products}
-            orders={orders}
-            cachedLinks={cachedLinks}
-            initialOrderCode={billTargetOrderCode}
-            onClearInitialOrder={() => setBillTargetOrderCode(null)}
-            onOrderBillSaved={(orderCode, updatedFieldValues) => {
-              setOrders((prev) =>
-                prev.map((o) =>
-                  o.order_code === orderCode
-                    ? { ...o, field_values: updatedFieldValues }
-                    : o,
-                ),
-              );
-            }}
-            onOrderCreatedWithBill={async ({ orderCode, uploadPath }) => {
-              saveCachedLink(orderCode, uploadPath);
-              setCachedLinks((prev) => ({ ...prev, [orderCode]: uploadPath }));
-              await loadDashboardData();
-            }}
+            onCreateOrderFromBill={handleOpenCreateOrderFromBill}
           />
         ) : (
         <>
@@ -792,7 +779,6 @@ export function AdminPage() {
                   const isRowCopied = copiedRowCode === order.order_code;
                   const isExpanded = Boolean(expandedMobileIds[order.id]);
                   const isSubmitted = order.status === 'SUBMITTED';
-                  const savedBill = parseOrderBill(order.field_values);
 
                   return (
                     <div
@@ -874,15 +860,6 @@ export function AdminPage() {
                           >
                             รูป {order.upload_count}/{order.total_slots}
                           </span>
-                          {savedBill && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenOrderBill(order.order_code)}
-                              className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 tabular-nums transition hover:bg-emerald-200"
-                            >
-                              ฿{formatBaht(savedBill.grandTotal)} • {getPaymentMethodLabel(savedBill.paymentMethod)}
-                            </button>
-                          )}
                         </div>
                       </div>
 
@@ -917,15 +894,6 @@ export function AdminPage() {
                         >
                           <Eye className="h-4 w-4" />
                           ดูรายละเอียด
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenOrderBill(order.order_code)}
-                          title="สร้าง/แก้ไขสรุปยอดของออเดอร์นี้"
-                          className="inline-flex items-center justify-center gap-1 rounded-full border border-yimory-border bg-white px-3 py-2.5 text-sm font-medium text-yimory-ink transition hover:border-yimory-coral/50 hover:bg-yimory-coral-soft hover:text-yimory-coral active:scale-[0.96]"
-                        >
-                          <Receipt className="h-4 w-4 text-yimory-coral" />
-                          <span>บิล</span>
                         </button>
                         <button
                           type="button"
@@ -1035,7 +1003,6 @@ export function AdminPage() {
                     const rowLinkPath = order.upload_link_path || cachedLinks[order.order_code];
                     const isRowCopied = copiedRowCode === order.order_code;
                     const isSubmitted = order.status === 'SUBMITTED';
-                    const savedBill = parseOrderBill(order.field_values);
                     return (
                       <tr
                         key={order.id}
@@ -1095,16 +1062,6 @@ export function AdminPage() {
                             </span>
                             {order.external_ref ? ` • ${order.external_ref}` : ''}
                           </div>
-                          {savedBill && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenOrderBill(order.order_code)}
-                              className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 tabular-nums transition hover:bg-emerald-200"
-                            >
-                              <Receipt className="h-3 w-3" />
-                              ฿{formatBaht(savedBill.grandTotal)} • {getPaymentMethodLabel(savedBill.paymentMethod)}
-                            </button>
-                          )}
                           {(order.field_values?.shipping_name ||
                             order.field_values?.shipping_phone ||
                             order.field_values?.shipping_address) && (
@@ -1191,14 +1148,6 @@ export function AdminPage() {
                                   คัดลอกลิงก์
                                 </>
                               )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenOrderBill(order.order_code)}
-                              className="btn-secondary px-3.5 py-2 text-sm"
-                            >
-                              <Receipt className="h-4 w-4 text-yimory-coral" />
-                              สรุปยอด
                             </button>
                             <button
                               type="button"
@@ -1308,7 +1257,6 @@ export function AdminPage() {
           exportProgress={exportProgress}
           updatingStatus={updatingStatusCode === selectedOrderCode}
           onClose={() => setSelectedOrderCode(null)}
-          onOpenBill={handleOpenOrderBill}
           onStatusChange={handleStatusChange}
           onExportZip={handleExportZip}
           onDeleted={(deletedCode, mode) => {

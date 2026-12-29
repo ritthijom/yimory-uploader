@@ -5,7 +5,6 @@ import {
   Download,
   ExternalLink,
   Loader2,
-  Receipt,
   Trash2,
   Truck,
   Upload,
@@ -55,7 +54,6 @@ interface AdminOrderDetailDrawerProps {
   exportProgress: string;
   updatingStatus: boolean;
   onClose: () => void;
-  onOpenBill?: (orderCode: string) => void;
   onStatusChange: (orderCode: string, nextStatus: OrderStatus) => Promise<void>;
   onExportZip: (orderCode: string) => Promise<void>;
   onDeleted: (orderCode: string, mode: 'files_only' | 'full') => void;
@@ -68,7 +66,6 @@ export function AdminOrderDetailDrawer({
   exportProgress,
   updatingStatus,
   onClose,
-  onOpenBill,
   onStatusChange,
   onExportZip,
   onDeleted,
@@ -311,16 +308,6 @@ export function AdminOrderDetailDrawer({
             {detail && <StatusBadge status={detail.order.status} />}
           </div>
           <div className="flex items-center gap-2">
-            {detail && onOpenBill && (
-              <button
-                type="button"
-                onClick={() => onOpenBill(orderCode)}
-                className="btn-secondary px-3 py-1.5 text-xs"
-              >
-                <Receipt className="h-3.5 w-3.5 text-yimory-coral" />
-                สรุปยอด
-              </button>
-            )}
             {detail && (
               <button
                 type="button"

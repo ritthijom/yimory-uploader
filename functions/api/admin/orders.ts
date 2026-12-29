@@ -178,7 +178,6 @@ interface CreateOrderBody {
   externalRef?: string;
   customerName?: string;
   selectedVariant?: Record<string, string>;
-  fieldValues?: Record<string, string>;
   customerNote?: string;
 }
 
@@ -272,10 +271,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         ...defaultVariant,
         ...(body.selectedVariant ?? {}),
       },
-      field_values: {
-        ...defaultFieldValues,
-        ...(body.fieldValues ?? {}),
-      },
+      field_values: defaultFieldValues,
       customer_note: body.customerNote?.trim() || null,
       status: 'PENDING_UPLOAD',
       ...(createdAtIso ? { created_at: createdAtIso } : {}),

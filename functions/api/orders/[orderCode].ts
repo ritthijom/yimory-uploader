@@ -3,19 +3,6 @@ import type { Env } from '../../_lib/env';
 import { errorResponse, jsonResponse, parseJsonBody } from '../../_lib/http';
 import { createPresignedGetUrl } from '../../_lib/r2';
 
-function stripInternalFields(order: ReturnType<typeof sanitizeOrderForCustomer>) {
-  const safeFieldValues: Record<string, string> = {};
-  for (const [k, v] of Object.entries(order.field_values ?? {})) {
-    if (!k.startsWith('_')) {
-      safeFieldValues[k] = v;
-    }
-  }
-  return {
-    ...order,
-    field_values: safeFieldValues,
-  };
-}
-
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const orderCode = String(params.orderCode ?? '').trim();
   if (!orderCode) {
@@ -74,7 +61,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   ]);
 
   return jsonResponse({
-    order: stripInternalFields(sanitizeOrderForCustomer(order)),
+    order: sanitizeOrderForCustomer(order),
     product: productRes.data,
     slots: slotsRes.data ?? [],
     fields: fieldsRes.data ?? [],
@@ -128,7 +115,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
       ...(order.field_values ?? {}),
     };
     for (const [k, v] of Object.entries(body.field_values)) {
-      if (!k.startsWith('_') && typeof v === 'string') {
+      if (typeof v === 'string') {
         mergedFields[k] = v;
       }
     }
@@ -154,6 +141,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
 
   return jsonResponse({
-    order: stripInternalFields(sanitizeOrderForCustomer(updated)),
+    order: sanitizeOrderForCustomer(updated),
   });
 };
