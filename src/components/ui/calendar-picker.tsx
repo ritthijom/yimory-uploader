@@ -16,19 +16,19 @@ const SHORT_MONTHS_EN = [
   'Dec',
 ];
 
-const MONTHS_TH = [
-  'มกราคม',
-  'กุมภาพันธ์',
-  'มีนาคม',
-  'เมษายน',
-  'พฤษภาคม',
-  'มิถุนายน',
-  'กรกฎาคม',
-  'สิงหาคม',
-  'กันยายน',
-  'ตุลาคม',
-  'พฤศจิกายน',
-  'ธันวาคม',
+const MONTHS_TH_SHORT = [
+  'ม.ค.',
+  'ก.พ.',
+  'มี.ค.',
+  'เม.ย.',
+  'พ.ค.',
+  'มิ.ย.',
+  'ก.ค.',
+  'ส.ค.',
+  'ก.ย.',
+  'ต.ค.',
+  'พ.ย.',
+  'ธ.ค.',
 ];
 
 const WEEKDAYS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
@@ -150,52 +150,52 @@ export function CalendarDatePicker({
         type="button"
         disabled={disabled}
         onClick={handleOpen}
-        className={`group flex w-full items-center justify-between gap-3 rounded-2xl border-2 px-4 py-3.5 text-left transition-all duration-200 hover:scale-[1.01] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 ${
+        className={`group flex w-full max-w-full items-center justify-between gap-2.5 rounded-2xl border-2 px-3.5 py-3 text-left transition-all duration-200 hover:scale-[1.01] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 sm:px-4 sm:py-3.5 ${
           open || value
             ? 'border-yimory-coral bg-yimory-coral-soft/45 shadow-[0_6px_18px_rgba(226,137,113,0.16)]'
             : 'border-yimory-coral/55 bg-white hover:border-yimory-coral hover:bg-yimory-coral-soft/20'
         }`}
       >
-        <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-yimory-coral text-white shadow-sm transition-transform group-hover:scale-105">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-yimory-coral text-white shadow-sm transition-transform group-hover:scale-105 sm:h-11 sm:w-11">
             <CalendarIcon className="h-5 w-5" />
           </span>
-          <div>
-            <p className="text-xs font-medium text-yimory-muted">
-              {value ? 'วันที่ที่เลือก (รูปแบบมาตรฐานบนกรอบ)' : 'แตะเพื่อเปิดปฏิทินเลือกวันที่'}
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-medium text-yimory-muted">
+              {value ? 'วันที่ที่เลือก (รูปแบบบนกรอบ)' : 'แตะเพื่อเปิดปฏิทินเลือกวันที่'}
             </p>
-            <p className="mt-0.5 text-base sm:text-lg font-semibold text-yimory-brown">
+            <p className="mt-0.5 truncate text-sm sm:text-base font-semibold text-yimory-brown">
               {value || 'เลือกวัน / เดือน / ปี (เช่น 20 Dec 2019)'}
             </p>
           </div>
         </div>
-        <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs sm:text-sm font-semibold text-yimory-coral shadow-sm ring-1 ring-yimory-coral/25">
-          {open ? 'ปิดปฏิทิน' : value ? 'เปลี่ยนวันที่' : 'เลือกวันที่'}
+        <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-yimory-coral shadow-sm ring-1 ring-yimory-coral/25 sm:px-3 sm:text-sm">
+          {open ? 'ปิด' : value ? 'เปลี่ยน' : 'เลือกวันที่'}
         </span>
       </button>
 
-      {/* shadcn-style Calendar Card (ไม่มีช่องเวลา เน้นเลือกวันง่ายและสวย) */}
+      {/* shadcn-style Calendar Card (พอดีทุกหน้าจอมือถือ 320px+ ไม่มีล้น) */}
       {open && !disabled && (
-        <div className="overflow-hidden rounded-2xl border border-yimory-border bg-white shadow-frame animate-yimory-pop">
+        <div className="w-full max-w-full overflow-hidden rounded-2xl border border-yimory-border bg-white shadow-frame animate-yimory-pop">
           {/* Header: Month & Year selectors + Prev/Next */}
-          <div className="flex items-center justify-between gap-2 border-b border-yimory-border/80 bg-yimory-bg/70 px-4 py-3">
+          <div className="flex items-center justify-between gap-1.5 border-b border-yimory-border/80 bg-yimory-bg/70 px-2.5 py-2.5 sm:gap-2 sm:px-4 sm:py-3">
             <button
               type="button"
               onClick={handlePrevMonth}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-yimory-border bg-white text-yimory-ink transition hover:bg-yimory-sand active:scale-95"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-yimory-border bg-white text-yimory-ink transition hover:bg-yimory-sand active:scale-95 sm:h-9 sm:w-9"
               aria-label="เดือนก่อนหน้า"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
 
-            <div className="flex flex-1 items-center justify-center gap-2">
+            <div className="grid min-w-0 flex-1 grid-cols-2 gap-1.5">
               <select
                 value={viewMonth}
                 onChange={(e) => setViewMonth(Number(e.target.value))}
-                className="rounded-xl border border-yimory-border bg-white px-2.5 py-1.5 text-sm font-semibold text-yimory-ink focus:border-yimory-coral focus:outline-none"
+                className="w-full min-w-0 truncate rounded-xl border border-yimory-border bg-white px-2 py-1.5 text-xs sm:text-sm font-semibold text-yimory-ink focus:border-yimory-coral focus:outline-none"
                 aria-label="เลือกเดือน"
               >
-                {MONTHS_TH.map((mName, idx) => (
+                {MONTHS_TH_SHORT.map((mName, idx) => (
                   <option key={mName} value={idx}>
                     {mName} ({SHORT_MONTHS_EN[idx]})
                   </option>
@@ -205,12 +205,12 @@ export function CalendarDatePicker({
               <select
                 value={viewYear}
                 onChange={(e) => setViewYear(Number(e.target.value))}
-                className="rounded-xl border border-yimory-border bg-white px-2.5 py-1.5 text-sm font-semibold text-yimory-ink focus:border-yimory-coral focus:outline-none"
+                className="w-full min-w-0 truncate rounded-xl border border-yimory-border bg-white px-2 py-1.5 text-xs sm:text-sm font-semibold text-yimory-ink focus:border-yimory-coral focus:outline-none"
                 aria-label="เลือกปี ค.ศ."
               >
                 {yearOptions.map((y) => (
                   <option key={y} value={y}>
-                    {y} (พ.ศ. {y + 543})
+                    {y} ({y + 543})
                   </option>
                 ))}
               </select>
@@ -219,7 +219,7 @@ export function CalendarDatePicker({
             <button
               type="button"
               onClick={handleNextMonth}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-yimory-border bg-white text-yimory-ink transition hover:bg-yimory-sand active:scale-95"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-yimory-border bg-white text-yimory-ink transition hover:bg-yimory-sand active:scale-95 sm:h-9 sm:w-9"
               aria-label="เดือนถัดไป"
             >
               <ChevronRight className="h-4 w-4" />
@@ -227,8 +227,8 @@ export function CalendarDatePicker({
           </div>
 
           {/* Weekday Headers & Days Grid */}
-          <div className="p-4">
-            <div className="mb-2 grid grid-cols-7 text-center text-xs font-semibold text-yimory-muted">
+          <div className="p-2.5 sm:p-4">
+            <div className="mb-1.5 grid grid-cols-7 text-center text-xs font-semibold text-yimory-muted">
               {WEEKDAYS.map((wd) => (
                 <div key={wd} className="py-1">
                   {wd}
@@ -239,7 +239,7 @@ export function CalendarDatePicker({
             <div className="grid grid-cols-7 gap-1">
               {calendarCells.map((day, i) => {
                 if (day === null) {
-                  return <div key={`empty-${i}`} className="h-10 sm:h-11" />;
+                  return <div key={`empty-${i}`} className="h-9 sm:h-11" />;
                 }
                 const isSelected = isSameDay(selectedDate, viewYear, viewMonth, day);
                 const isToday = isSameDay(today, viewYear, viewMonth, day);
@@ -249,7 +249,7 @@ export function CalendarDatePicker({
                     key={`day-${viewYear}-${viewMonth}-${day}`}
                     type="button"
                     onClick={() => handlePickDay(day)}
-                    className={`flex h-10 sm:h-11 w-full items-center justify-center rounded-xl text-sm sm:text-base font-medium transition-all duration-150 active:scale-95 ${
+                    className={`flex h-9 sm:h-11 w-full items-center justify-center rounded-xl text-sm sm:text-base font-medium transition-all duration-150 active:scale-95 ${
                       isSelected
                         ? 'bg-yimory-coral font-semibold text-white shadow-sm ring-2 ring-yimory-coral/30'
                         : isToday
