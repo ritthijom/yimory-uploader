@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  ClipboardList,
   Copy,
   Download,
   Eye,
@@ -20,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { AdminBillSummaryModal } from '../components/AdminBillSummaryModal';
+import { AdminBillSummaryView } from '../components/AdminBillSummaryView';
 import { AdminInstallButton } from '../components/AdminInstallButton';
 import { AdminOrderDetailDrawer } from '../components/AdminOrderDetailDrawer';
 import { AdminProductVariantsModal } from '../components/AdminProductVariantsModal';
@@ -37,6 +38,7 @@ import {
   fetchAdminProducts,
   patchAdminOrder,
 } from '../lib/api';
+import { formatBaht, getPaymentMethodLabel, parseOrderBill } from '../lib/bill';
 import { exportOrderAsZip } from '../lib/imageUtils';
 import { getSupabaseClient } from '../lib/supabaseClient';
 import {
@@ -186,11 +188,12 @@ export function AdminPage() {
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Create order modal, Product Variants modal, Watermark Tool modal, Bill Summary modal
+  // Main Admin Tabs & Modals
+  const [activeTab, setActiveTab] = useState<'orders' | 'bill'>('orders');
+  const [billTargetOrderCode, setBillTargetOrderCode] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showVariantsModal, setShowVariantsModal] = useState(false);
   const [showWatermarkModal, setShowWatermarkModal] = useState(false);
-  const [showBillModal, setShowBillModal] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newProductId, setNewProductId] = useState('');
   const [newChannel, setNewChannel] = useState<OrderChannel>('FB');
@@ -515,31 +518,99 @@ export function AdminPage() {
 
   const submittedCount = orders.filter((o) => o.status === 'SUBMITTED').length;
 
+  const handleOpenOrderBill = (orderCode: string) => {
+    setSelectedOrderCode(null);
+    setBillTargetOrderCode(orderCode);
+    setActiveTab('bill');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
-    <div className="min-h-screen pb-16">
+    <div className="min-h-screen pb-28 md:pb-16">
       {/* Header */}
       <header className="sticky top-0 z-30 border-b border-yimory-border bg-white/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <YimoryLogo size="md" />
             <span className="rounded-full bg-yimory-sand px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wider text-yimory-muted">
               Admin
             </span>
+
+            {/* Desktop Main Navigation Tabs */}
+            <nav
+              aria-label="เมนูหลักหลังบ้าน"
+              className="ml-2 hidden items-center gap-1 rounded-full bg-yimory-sand/80 p-1 md:flex"
+            >
+              <button
+                type="button"
+                onClick={() => setActiveTab('orders')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-semibold transition ${
+                  activeTab === 'orders'
+                    ? 'bg-white text-yimory-ink shadow-sm'
+                    : 'text-yimory-muted hover:text-yimory-ink'
+                }`}
+              >
+                <ClipboardList className="h-4 w-4" />
+                ออเดอร์
+                {submittedCount > 0 && (
+                  <span className="rounded-full bg-yimory-coral px-1.5 py-0.5 text-[11px] font-bold leading-none text-white">
+                    {submittedCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('bill')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-semibold transition ${
+                  activeTab === 'bill'
+                    ? 'bg-white text-yimory-coral shadow-sm'
+                    : 'text-yimory-muted hover:text-yimory-ink'
+                }`}
+              >
+                <Receipt className="h-4 w-4" />
+                สรุปยอด
+              </button>
+            </nav>
           </div>
           <div className="flex items-center gap-2.5">
-            <span className="hidden text-xs text-yimory-muted md:inline-block">
+            <span className="hidden text-xs text-yimory-muted lg:inline-block">
               {adminEmail ?? session.user.email}
             </span>
             <AdminInstallButton />
             <button type="button" onClick={handleSignOut} className="btn-secondary px-3.5 py-2 text-xs sm:text-sm">
               <LogOut className="h-4 w-4" />
-              ออกจากระบบ
+              <span className="hidden sm:inline">ออกจากระบบ</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 pt-6 sm:px-6">
+      <main className="mx-auto max-w-6xl px-4 pt-5 sm:px-6 sm:pt-6">
+        {activeTab === 'bill' ? (
+          <AdminBillSummaryView
+            jwt={session.access_token}
+            products={products}
+            orders={orders}
+            cachedLinks={cachedLinks}
+            initialOrderCode={billTargetOrderCode}
+            onClearInitialOrder={() => setBillTargetOrderCode(null)}
+            onOrderBillSaved={(orderCode, updatedFieldValues) => {
+              setOrders((prev) =>
+                prev.map((o) =>
+                  o.order_code === orderCode
+                    ? { ...o, field_values: updatedFieldValues }
+                    : o,
+                ),
+              );
+            }}
+            onOrderCreatedWithBill={async ({ orderCode, uploadPath }) => {
+              saveCachedLink(orderCode, uploadPath);
+              setCachedLinks((prev) => ({ ...prev, [orderCode]: uploadPath }));
+              await loadDashboardData();
+            }}
+          />
+        ) : (
+        <>
         {/* One-time Created Order Link Banner */}
         {createdLink && (
           <div className="mb-6 rounded-2xl border border-yimory-coral/40 bg-yimory-coral-soft p-5 shadow-soft animate-yimory-pop">
@@ -662,7 +733,7 @@ export function AdminPage() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowBillModal(true)}
+              onClick={() => setActiveTab('bill')}
               className="btn-secondary"
             >
               <Receipt className="h-4 w-4 text-yimory-coral" />
@@ -721,6 +792,7 @@ export function AdminPage() {
                   const isRowCopied = copiedRowCode === order.order_code;
                   const isExpanded = Boolean(expandedMobileIds[order.id]);
                   const isSubmitted = order.status === 'SUBMITTED';
+                  const savedBill = parseOrderBill(order.field_values);
 
                   return (
                     <div
@@ -802,6 +874,15 @@ export function AdminPage() {
                           >
                             รูป {order.upload_count}/{order.total_slots}
                           </span>
+                          {savedBill && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenOrderBill(order.order_code)}
+                              className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 tabular-nums transition hover:bg-emerald-200"
+                            >
+                              ฿{formatBaht(savedBill.grandTotal)} • {getPaymentMethodLabel(savedBill.paymentMethod)}
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -836,6 +917,15 @@ export function AdminPage() {
                         >
                           <Eye className="h-4 w-4" />
                           ดูรายละเอียด
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenOrderBill(order.order_code)}
+                          title="สร้าง/แก้ไขสรุปยอดของออเดอร์นี้"
+                          className="inline-flex items-center justify-center gap-1 rounded-full border border-yimory-border bg-white px-3 py-2.5 text-sm font-medium text-yimory-ink transition hover:border-yimory-coral/50 hover:bg-yimory-coral-soft hover:text-yimory-coral active:scale-[0.96]"
+                        >
+                          <Receipt className="h-4 w-4 text-yimory-coral" />
+                          <span>บิล</span>
                         </button>
                         <button
                           type="button"
@@ -945,6 +1035,7 @@ export function AdminPage() {
                     const rowLinkPath = order.upload_link_path || cachedLinks[order.order_code];
                     const isRowCopied = copiedRowCode === order.order_code;
                     const isSubmitted = order.status === 'SUBMITTED';
+                    const savedBill = parseOrderBill(order.field_values);
                     return (
                       <tr
                         key={order.id}
@@ -1004,6 +1095,16 @@ export function AdminPage() {
                             </span>
                             {order.external_ref ? ` • ${order.external_ref}` : ''}
                           </div>
+                          {savedBill && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenOrderBill(order.order_code)}
+                              className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 tabular-nums transition hover:bg-emerald-200"
+                            >
+                              <Receipt className="h-3 w-3" />
+                              ฿{formatBaht(savedBill.grandTotal)} • {getPaymentMethodLabel(savedBill.paymentMethod)}
+                            </button>
+                          )}
                           {(order.field_values?.shipping_name ||
                             order.field_values?.shipping_phone ||
                             order.field_values?.shipping_address) && (
@@ -1093,6 +1194,14 @@ export function AdminPage() {
                             </button>
                             <button
                               type="button"
+                              onClick={() => handleOpenOrderBill(order.order_code)}
+                              className="btn-secondary px-3.5 py-2 text-sm"
+                            >
+                              <Receipt className="h-4 w-4 text-yimory-coral" />
+                              สรุปยอด
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => setSelectedOrderCode(order.order_code)}
                               className="btn-secondary px-3.5 py-2 text-sm"
                             >
@@ -1129,7 +1238,66 @@ export function AdminPage() {
           )}
           </div>
         </ScrollReveal>
+        </>
+        )}
       </main>
+
+      {/* Mobile Floating Bottom Navigation Dock */}
+      <nav
+        aria-label="แถบเมนูล่างสำหรับมือถือ"
+        className="fixed inset-x-0 bottom-0 z-40 px-4 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-2 pointer-events-none md:hidden"
+      >
+        <div className="pointer-events-auto mx-auto grid max-w-md grid-cols-3 items-center gap-1 rounded-full border border-white/10 bg-[#141C2B]/95 p-1.5 shadow-[0_12px_32px_rgba(20,28,43,0.32)] backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('orders');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`relative flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold transition-all duration-200 active:scale-95 ${
+              activeTab === 'orders'
+                ? 'bg-white text-[#141C2B] shadow-sm'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <ClipboardList className="h-4 w-4" />
+            <span>ออเดอร์</span>
+            {submittedCount > 0 && (
+              <span className="rounded-full bg-yimory-coral px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                {submittedCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('bill');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold transition-all duration-200 active:scale-95 ${
+              activeTab === 'bill'
+                ? 'bg-white text-[#141C2B] shadow-sm'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Receipt className="h-4 w-4" />
+            <span>สรุปยอด</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCreatedLink(null);
+              setShowCreateModal(true);
+            }}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-yimory-coral px-3 py-2 text-xs font-semibold text-white shadow-sm transition-all duration-200 hover:bg-yimory-coral-hover active:scale-95"
+          >
+            <Plus className="h-4 w-4" />
+            <span>เปิดงาน</span>
+          </button>
+        </div>
+      </nav>
 
       {/* Admin Order Detail Drawer */}
       {selectedOrderCode && session?.access_token && (
@@ -1140,6 +1308,7 @@ export function AdminPage() {
           exportProgress={exportProgress}
           updatingStatus={updatingStatusCode === selectedOrderCode}
           onClose={() => setSelectedOrderCode(null)}
+          onOpenBill={handleOpenOrderBill}
           onStatusChange={handleStatusChange}
           onExportZip={handleExportZip}
           onDeleted={(deletedCode, mode) => {
@@ -1153,14 +1322,6 @@ export function AdminPage() {
               );
             }
           }}
-        />
-      )}
-
-      {/* Admin Bill Summary Modal */}
-      {showBillModal && (
-        <AdminBillSummaryModal
-          products={products}
-          onClose={() => setShowBillModal(false)}
         />
       )}
 

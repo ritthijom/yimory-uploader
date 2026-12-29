@@ -225,6 +225,7 @@ export function createAdminOrder(
     externalRef?: string;
     customerName?: string;
     selectedVariant?: Record<string, string>;
+    fieldValues?: Record<string, string>;
     customerNote?: string;
   },
 ): Promise<{ order: Order; uploadToken: string; uploadPath: string }> {
