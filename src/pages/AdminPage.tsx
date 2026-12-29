@@ -148,6 +148,7 @@ function buildPreviewOrderCodePrefix(
   const yymm = `${(yyyy || '').slice(-2)}${mm || ''}`;
   const slug = product?.slug ?? '';
   const sku =
+    product?.layout_config?.skuCode ||
     PRODUCT_SKU_PREVIEW_MAP[slug] ||
     (slug.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 5) || 'YMF');
   const defaultColor = product?.variants?.find((v) => v.key === 'frame_color')?.default;

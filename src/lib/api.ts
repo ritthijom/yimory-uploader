@@ -192,11 +192,12 @@ export function updateAdminProductVariants(
   jwt: string,
   productId: string,
   variants: Product['variants'],
+  skuCode?: string,
 ): Promise<{ product: Product }> {
   return requestJson('/api/admin/products', {
     method: 'PATCH',
     headers: adminHeaders(jwt, true),
-    body: JSON.stringify({ productId, variants }),
+    body: JSON.stringify({ productId, variants, skuCode }),
   });
 }
 

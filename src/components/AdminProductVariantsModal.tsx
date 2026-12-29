@@ -31,6 +31,7 @@ export function AdminProductVariantsModal({
   onUpdated,
 }: AdminProductVariantsModalProps) {
   const [selectedProductId, setSelectedProductId] = useState<string>(products[0]?.id ?? '');
+  const [draftSkuCode, setDraftSkuCode] = useState<string>('');
   const [draftVariants, setDraftVariants] = useState<ProductVariantDef[]>([]);
   const [newOptionLabels, setNewOptionLabels] = useState<Record<string, string>>({});
   const [newOptionColors, setNewOptionColors] = useState<Record<string, string>>({});
@@ -50,6 +51,14 @@ export function AdminProductVariantsModal({
 
   useEffect(() => {
     if (!selectedProduct) return;
+    const defaultSkuMap: Record<string, string> = {
+      'frame-12m': '12FYF',
+      'frame-clock-12m': '12CLF',
+      'frame-pet-1slot': '01PTF',
+    };
+    setDraftSkuCode(
+      selectedProduct.layout_config?.skuCode ?? defaultSkuMap[selectedProduct.slug] ?? '',
+    );
     setDraftVariants(
       (selectedProduct.variants ?? []).map((g) => ({
         ...g,
@@ -174,6 +183,7 @@ export function AdminProductVariantsModal({
         jwt,
         selectedProduct.id,
         draftVariants,
+        draftSkuCode,
       );
       onUpdated(product);
       setSavedNotice(true);
@@ -219,22 +229,43 @@ export function AdminProductVariantsModal({
 
         {/* Body */}
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
-          {/* Select product */}
-          <div>
-            <label className="mb-1.5 block text-sm font-semibold text-yimory-ink">
-              เลือกสินค้าที่ต้องการแก้ไขตัวเลือก
-            </label>
-            <select
-              value={selectedProduct?.id ?? ''}
-              onChange={(e) => setSelectedProductId(e.target.value)}
-              className="input-minimal"
-            >
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.slug})
-                </option>
-              ))}
-            </select>
+          {/* Select product + Editable SKU Prefix */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-sm font-semibold text-yimory-ink">
+                เลือกสินค้าที่ต้องการแก้ไข
+              </label>
+              <select
+                value={selectedProduct?.id ?? ''}
+                onChange={(e) => setSelectedProductId(e.target.value)}
+                className="input-minimal"
+              >
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.slug})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-semibold text-yimory-ink">
+                รหัสย่อสินค้า (SKU Prefix)
+              </label>
+              <input
+                type="text"
+                maxLength={12}
+                value={draftSkuCode}
+                onChange={(e) => {
+                  setDraftSkuCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+                  setSavedNotice(false);
+                }}
+                placeholder="เช่น 12FYF, 12CLF"
+                className="input-minimal font-mono uppercase"
+              />
+              <p className="mt-1 text-[11px] text-yimory-muted">
+                ตัวอย่างรหัสออเดอร์: <span className="font-mono font-semibold text-yimory-ink">2612{draftSkuCode || 'SKU'}W-0001</span>
+              </p>
+            </div>
           </div>
 
           {error && (

@@ -43,6 +43,7 @@ export interface ProductLayoutConfig {
   rows?: number;
   aspectRatio?: string;
   exportOrder?: string;
+  skuCode?: string;
   brandCaption?: string;
   centerHeaderField?: string;
   centerHeaderDecorationField?: string;

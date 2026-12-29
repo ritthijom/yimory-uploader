@@ -29,7 +29,12 @@ const PRODUCT_SKU_MAP: Record<string, string> = {
   'frame-pet-1slot': '01PTF',
 };
 
-function getProductSkuCode(slug: string): string {
+function getProductSkuCode(slug: string, customSkuCode?: string): string {
+  const custom = (customSkuCode ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  if (custom) return custom;
   if (PRODUCT_SKU_MAP[slug]) return PRODUCT_SKU_MAP[slug];
   const cleaned = slug.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
   return (cleaned.slice(0, 5) || 'YMF').padEnd(3, 'F');
@@ -56,10 +61,10 @@ function getYYMMFromOrderDate(orderDate?: string): string {
 
 async function generateNextOrderCode(
   supabase: ReturnType<typeof import('../../_lib/supabase').createAdminSupabase>,
-  opts: { productSlug: string; frameColor?: string; orderDate?: string },
+  opts: { productSlug: string; customSkuCode?: string; frameColor?: string; orderDate?: string },
 ): Promise<string> {
   const yymm = getYYMMFromOrderDate(opts.orderDate);
-  const sku = getProductSkuCode(opts.productSlug);
+  const sku = getProductSkuCode(opts.productSlug, opts.customSkuCode);
   const colorCode = getFrameColorCode(opts.frameColor);
   const prefix = `${yymm}${sku}${colorCode}-`;
 
@@ -193,7 +198,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const [productRes, fieldsRes] = await Promise.all([
     auth.supabase
       .from('products')
-      .select('id, slug, name, variants')
+      .select('id, slug, name, layout_config, variants')
       .eq('id', body.productId)
       .maybeSingle(),
     auth.supabase
@@ -228,10 +233,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     ...(body.selectedVariant ?? {}),
   };
 
+  const productLayoutConfig = (productRes.data.layout_config ?? {}) as { skuCode?: string };
+
   const orderCode =
     body.orderCode?.trim().toUpperCase() ||
     (await generateNextOrderCode(auth.supabase, {
       productSlug: productRes.data.slug,
+      customSkuCode: productLayoutConfig.skuCode,
       frameColor: mergedVariant.frame_color,
       orderDate: body.orderDate,
     }));

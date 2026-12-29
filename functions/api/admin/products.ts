@@ -8,7 +8,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const { data: products, error } = await auth.supabase
     .from('products')
-    .select('id, slug, name, is_active, layout_type, variants')
+    .select('id, slug, name, is_active, layout_type, layout_config, variants')
     .eq('is_active', true)
     .order('created_at', { ascending: true });
 
@@ -35,6 +35,7 @@ interface VariantGroupInput {
 interface PatchProductVariantsBody {
   productId?: string;
   variants?: VariantGroupInput[];
+  skuCode?: string;
 }
 
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
@@ -101,11 +102,37 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
     });
   }
 
+  const updatePayload: Record<string, unknown> = {
+    variants: sanitizedVariants,
+  };
+
+  if (typeof body.skuCode === 'string') {
+    const cleanSku = body.skuCode
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 12);
+
+    const { data: currentProd } = await auth.supabase
+      .from('products')
+      .select('layout_config')
+      .eq('id', body.productId)
+      .maybeSingle();
+
+    const currentConfig =
+      (currentProd?.layout_config as Record<string, unknown> | null) ?? {};
+
+    updatePayload.layout_config = {
+      ...currentConfig,
+      ...(cleanSku ? { skuCode: cleanSku } : { skuCode: undefined }),
+    };
+  }
+
   const { data: updated, error } = await auth.supabase
     .from('products')
-    .update({ variants: sanitizedVariants })
+    .update(updatePayload)
     .eq('id', body.productId)
-    .select('id, slug, name, is_active, layout_type, variants')
+    .select('id, slug, name, is_active, layout_type, layout_config, variants')
     .single();
 
   if (error || !updated) {
