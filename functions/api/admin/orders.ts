@@ -23,32 +23,65 @@ interface ProductVariantDef {
   options?: { value: string; label: string }[];
 }
 
+const PRODUCT_SKU_MAP: Record<string, string> = {
+  'frame-12m': '12FYF',
+  'frame-clock-12m': '12CLF',
+  'frame-pet-1slot': '01PTF',
+};
+
+function getProductSkuCode(slug: string): string {
+  if (PRODUCT_SKU_MAP[slug]) return PRODUCT_SKU_MAP[slug];
+  const cleaned = slug.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  return (cleaned.slice(0, 5) || 'YMF').padEnd(3, 'F');
+}
+
+function getFrameColorCode(frameColor?: string): string {
+  const c = (frameColor ?? '').trim().toLowerCase();
+  if (!c) return 'X';
+  if (c === 'white') return 'W';
+  if (c === 'natural_wood' || c === 'natural') return 'N';
+  return c[0].toUpperCase();
+}
+
+function getYYMMFromOrderDate(orderDate?: string): string {
+  if (orderDate && /^\d{4}-\d{2}-\d{2}$/.test(orderDate.trim())) {
+    const [yyyy, mm] = orderDate.trim().split('-');
+    return `${yyyy.slice(-2)}${mm}`;
+  }
+  const nowBkk = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const yy = String(nowBkk.getUTCFullYear()).slice(-2);
+  const mm = String(nowBkk.getUTCMonth() + 1).padStart(2, '0');
+  return `${yy}${mm}`;
+}
+
 async function generateNextOrderCode(
   supabase: ReturnType<typeof import('../../_lib/supabase').createAdminSupabase>,
+  opts: { productSlug: string; frameColor?: string; orderDate?: string },
 ): Promise<string> {
-  const now = new Date();
-  const yy = String(now.getUTCFullYear()).slice(-2);
-  const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
-  const prefix = `YM${yy}${mm}-`;
+  const yymm = getYYMMFromOrderDate(opts.orderDate);
+  const sku = getProductSkuCode(opts.productSlug);
+  const colorCode = getFrameColorCode(opts.frameColor);
+  const prefix = `${yymm}${sku}${colorCode}-`;
 
+  // รีเซ็ตเลขลำดับ 0001 ใหม่ทุกเดือน (นับต่อเนื่องทุกออเดอร์ในเดือน YYMM เดียวกัน)
   const { data } = await supabase
     .from('orders')
     .select('order_code')
-    .like('order_code', `${prefix}%`)
-    .order('order_code', { ascending: false })
-    .limit(1);
+    .like('order_code', `${yymm}%-%`);
 
-  let nextSeq = 1;
-  if (data && data.length > 0) {
-    const lastCode = String(data[0].order_code);
-    const suffix = lastCode.slice(prefix.length);
-    const parsed = parseInt(suffix, 10);
-    if (Number.isFinite(parsed) && parsed >= 1) {
-      nextSeq = parsed + 1;
+  let maxSeq = 0;
+  for (const row of data ?? []) {
+    const code = String(row.order_code ?? '');
+    const dashIdx = code.lastIndexOf('-');
+    if (dashIdx >= 0) {
+      const num = parseInt(code.slice(dashIdx + 1), 10);
+      if (Number.isFinite(num) && num > maxSeq) {
+        maxSeq = num;
+      }
     }
   }
 
-  return `${prefix}${String(nextSeq).padStart(3, '0')}`;
+  return `${prefix}${String(maxSeq + 1).padStart(4, '0')}`;
 }
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -190,8 +223,18 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
   }
 
+  const mergedVariant = {
+    ...defaultVariant,
+    ...(body.selectedVariant ?? {}),
+  };
+
   const orderCode =
-    body.orderCode?.trim().toUpperCase() || (await generateNextOrderCode(auth.supabase));
+    body.orderCode?.trim().toUpperCase() ||
+    (await generateNextOrderCode(auth.supabase, {
+      productSlug: productRes.data.slug,
+      frameColor: mergedVariant.frame_color,
+      orderDate: body.orderDate,
+    }));
 
   const rawToken = generateSecureToken(32);
   const accessTokenHash = await sha256Hex(rawToken);

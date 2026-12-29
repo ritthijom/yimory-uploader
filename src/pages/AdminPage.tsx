@@ -133,6 +133,36 @@ function buildCustomerInviteMessage(
   ].join('\n');
 }
 
+const PRODUCT_SKU_PREVIEW_MAP: Record<string, string> = {
+  'frame-12m': '12FYF',
+  'frame-clock-12m': '12CLF',
+  'frame-pet-1slot': '01PTF',
+};
+
+function buildPreviewOrderCodePrefix(
+  product: Product | null,
+  orderDate: string,
+  frameColor?: string,
+): string {
+  const [yyyy, mm] = (orderDate || getTodayDateString()).split('-');
+  const yymm = `${(yyyy || '').slice(-2)}${mm || ''}`;
+  const slug = product?.slug ?? '';
+  const sku =
+    PRODUCT_SKU_PREVIEW_MAP[slug] ||
+    (slug.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 5) || 'YMF');
+  const defaultColor = product?.variants?.find((v) => v.key === 'frame_color')?.default;
+  const resolvedColor = (frameColor || defaultColor || '').toLowerCase();
+  const colorCode =
+    resolvedColor === 'white'
+      ? 'W'
+      : resolvedColor === 'natural_wood' || resolvedColor === 'natural'
+        ? 'N'
+        : resolvedColor
+          ? resolvedColor[0].toUpperCase()
+          : 'X';
+  return `${yymm}${sku}${colorCode}-0001`;
+}
+
 export function AdminPage() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -1198,15 +1228,22 @@ export function AdminPage() {
                 </div>
                 <div>
                   <label className="mb-1.5 block text-sm font-medium text-yimory-ink">
-                    รหัสออเดอร์ (เว้นว่างสุ่มอัตโนมัติ)
+                    รหัสออเดอร์ (เว้นว่างให้ระบบรันอัตโนมัติ)
                   </label>
                   <input
                     type="text"
                     value={newOrderCode}
                     onChange={(e) => setNewOrderCode(e.target.value)}
-                    placeholder="เช่น YM2612-001"
-                    className="input-minimal"
+                    placeholder={`อัตโนมัติ เช่น ${buildPreviewOrderCodePrefix(
+                      selectedCreateProduct,
+                      newOrderDate,
+                      preselectVariants ? newSelectedVariant.frame_color : undefined,
+                    )}`}
+                    className="input-minimal font-mono text-sm"
                   />
+                  <p className="mt-1 text-[11px] text-yimory-muted">
+                    ระบบสร้างรหัสอัตโนมัติตามเดือน/สินค้า/สีกรอบ (W=ขาว, N=ไม้) และรีเซ็ต -0001 ทุกเดือน
+                  </p>
                 </div>
               </div>
 
