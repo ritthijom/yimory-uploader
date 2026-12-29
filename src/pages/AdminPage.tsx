@@ -696,6 +696,23 @@ export function AdminPage() {
                               ? ` • ส่งรูป: ${formatThaiDate(order.submitted_at)}`
                               : ''}
                           </p>
+                          {(order.field_values?.shipping_name ||
+                            order.field_values?.shipping_phone ||
+                            order.field_values?.shipping_address) && (
+                            <div className="mt-1.5 rounded-lg border border-emerald-200/80 bg-emerald-50/60 px-2.5 py-1.5 text-xs text-emerald-950">
+                              <span className="font-semibold">
+                                📦 {order.field_values?.shipping_name || '-'}{' '}
+                                {order.field_values?.shipping_phone
+                                  ? `(${order.field_values.shipping_phone})`
+                                  : ''}
+                              </span>
+                              {order.field_values?.shipping_address && (
+                                <p className="mt-0.5 line-clamp-2 text-[11px] text-emerald-900/80">
+                                  {order.field_values.shipping_address}
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex shrink-0 flex-col items-end gap-1.5">
@@ -918,6 +935,23 @@ export function AdminPage() {
                             </span>
                             {order.external_ref ? ` • ${order.external_ref}` : ''}
                           </div>
+                          {(order.field_values?.shipping_name ||
+                            order.field_values?.shipping_phone ||
+                            order.field_values?.shipping_address) && (
+                            <div className="mt-1.5 max-w-[240px] rounded-lg border border-emerald-200/80 bg-emerald-50/60 px-2 py-1 text-[11px] leading-snug text-emerald-950">
+                              <div className="font-semibold">
+                                📦 {order.field_values?.shipping_name || '-'}{' '}
+                                {order.field_values?.shipping_phone
+                                  ? `(${order.field_values.shipping_phone})`
+                                  : ''}
+                              </div>
+                              {order.field_values?.shipping_address && (
+                                <div className="line-clamp-2 text-emerald-900/80">
+                                  {order.field_values.shipping_address}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-4 align-top">
                           <span

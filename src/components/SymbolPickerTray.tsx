@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Ban, Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 
 export interface SymbolPage {
@@ -122,6 +122,34 @@ export function SymbolPickerTray({
 
   return (
     <div className="rounded-2xl border border-yimory-border bg-yimory-bg/60 p-3.5">
+      {/* ปุ่ม "ไม่ใส่สัญลักษณ์" เด่นชัดด้านบนสุด (ลูกค้าส่วนใหญ่เลือกอันนี้) */}
+      {showNoneOption && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onSelect('none')}
+          className={`mb-3.5 flex w-full items-center justify-between gap-2 rounded-2xl border-2 px-4 py-3 text-left transition-all duration-150 hover:scale-[1.01] active:scale-[0.98] disabled:opacity-50 ${
+            normalizedSelected === 'none'
+              ? 'border-yimory-coral bg-yimory-coral-soft/60 text-yimory-brown shadow-sm ring-2 ring-yimory-coral/20'
+              : 'border-yimory-border bg-white text-yimory-ink hover:border-yimory-coral/50'
+          }`}
+        >
+          <span className="inline-flex items-center gap-2.5 text-sm sm:text-base font-semibold">
+            <Ban className="h-4 w-4 shrink-0 text-yimory-coral" />
+            ไม่ใส่สัญลักษณ์ข้างชื่อ (แบบเรียบมินิมอล)
+          </span>
+          <span
+            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+              normalizedSelected === 'none'
+                ? 'border-yimory-coral bg-yimory-coral text-white'
+                : 'border-yimory-border bg-yimory-bg'
+            }`}
+          >
+            {normalizedSelected === 'none' && <Check className="h-3 w-3" />}
+          </span>
+        </button>
+      )}
+
       {/* Category header + arrows */}
       <div className="mb-3 flex items-center justify-between gap-2">
         <span className="text-xs sm:text-sm font-medium text-yimory-muted">
@@ -172,38 +200,21 @@ export function SymbolPickerTray({
         })}
       </div>
 
-      {/* Pagination dots + optional "ไม่ใส่สัญลักษณ์" */}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-1">
-        <div className="flex items-center gap-2">
-          {YIMORY_SYMBOL_PAGES.map((p, idx) => (
-            <button
-              key={p.title}
-              type="button"
-              onClick={() => setPageIndex(idx)}
-              aria-label={`ไปหน้า ${p.title}`}
-              className={`h-2.5 rounded-full transition-all ${
-                idx === pageIndex
-                  ? 'w-6 bg-yimory-coral'
-                  : 'w-2.5 bg-yimory-border hover:bg-yimory-muted/50'
-              }`}
-            />
-          ))}
-        </div>
-
-        {showNoneOption && (
+      {/* Pagination dots */}
+      <div className="mt-3 flex items-center justify-center gap-2 pt-1">
+        {YIMORY_SYMBOL_PAGES.map((p, idx) => (
           <button
+            key={p.title}
             type="button"
-            disabled={disabled}
-            onClick={() => onSelect('none')}
-            className={`rounded-full border px-3 py-1 text-xs sm:text-sm font-medium transition active:scale-95 ${
-              normalizedSelected === 'none'
-                ? 'border-yimory-coral bg-yimory-coral-soft text-yimory-coral'
-                : 'border-yimory-border bg-white text-yimory-muted hover:text-yimory-ink'
+            onClick={() => setPageIndex(idx)}
+            aria-label={`ไปหน้า ${p.title}`}
+            className={`h-2.5 rounded-full transition-all ${
+              idx === pageIndex
+                ? 'w-6 bg-yimory-coral'
+                : 'w-2.5 bg-yimory-border hover:bg-yimory-muted/50'
             }`}
-          >
-            ไม่ใส่สัญลักษณ์
-          </button>
-        )}
+          />
+        ))}
       </div>
     </div>
   );

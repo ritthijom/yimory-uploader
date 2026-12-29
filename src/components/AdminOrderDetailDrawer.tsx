@@ -340,6 +340,65 @@ export function AdminOrderDetailDrawer({
                 </div>
               </div>
 
+              {/* Shipping Info (ข้อมูลจัดส่งจากลูกค้า — วางด้านบนสุดให้แอดมินเห็นทันทีไม่ต้องเลื่อนหา) */}
+              <div className="card-minimal p-4">
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-yimory-brown">
+                    📦 ข้อมูลสำหรับจัดส่ง (ชื่อ • เบอร์โทร • ที่อยู่)
+                  </h3>
+                  {(detail.order.field_values?.shipping_name ||
+                    detail.order.field_values?.shipping_phone ||
+                    detail.order.field_values?.shipping_address) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyShipping()}
+                      className="btn-primary px-3.5 py-1.5 text-xs"
+                    >
+                      {copiedShipping ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" />
+                          คัดลอกแล้ว
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          คัดลอกที่อยู่จัดส่ง
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {detail.order.field_values?.shipping_name ||
+                detail.order.field_values?.shipping_phone ||
+                detail.order.field_values?.shipping_address ? (
+                  <dl className="divide-y divide-yimory-border/60 text-xs sm:text-sm">
+                    <div className="flex justify-between gap-4 py-2">
+                      <dt className="text-yimory-muted">ชื่อ-นามสกุลผู้รับ</dt>
+                      <dd className="text-right font-semibold text-yimory-ink">
+                        {detail.order.field_values?.shipping_name || '-'}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4 py-2">
+                      <dt className="text-yimory-muted">เบอร์โทรศัพท์</dt>
+                      <dd className="text-right font-semibold text-yimory-ink">
+                        {detail.order.field_values?.shipping_phone || '-'}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4 py-2">
+                      <dt className="text-yimory-muted">ที่อยู่จัดส่ง</dt>
+                      <dd className="max-w-[65%] whitespace-pre-wrap text-right font-medium text-yimory-ink">
+                        {detail.order.field_values?.shipping_address || '-'}
+                      </dd>
+                    </div>
+                  </dl>
+                ) : (
+                  <p className="rounded-xl bg-yimory-bg/70 px-3 py-2.5 text-xs text-yimory-muted">
+                    ลูกค้ายังไม่ได้กรอกชื่อ-ที่อยู่จัดส่งในหน้าเว็บ
+                  </p>
+                )}
+              </div>
+
               {/* Template Visual Preview */}
               <div>
                 <h3 className="mb-2.5 text-xs font-medium uppercase tracking-wider text-yimory-muted">
@@ -410,56 +469,6 @@ export function AdminOrderDetailDrawer({
                   })}
                 </dl>
               </div>
-
-              {/* Shipping Info (ข้อมูลจัดส่งจากลูกค้า) */}
-              {(detail.order.field_values?.shipping_name ||
-                detail.order.field_values?.shipping_phone ||
-                detail.order.field_values?.shipping_address) && (
-                <div className="card-minimal p-4">
-                  <div className="mb-3 flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-medium uppercase tracking-wider text-yimory-muted">
-                      ข้อมูลสำหรับจัดส่ง (ลูกค้ากรอกไว้)
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyShipping()}
-                      className="btn-secondary px-3 py-1 text-xs"
-                    >
-                      {copiedShipping ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-emerald-600" />
-                          คัดลอกแล้ว
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" />
-                          คัดลอกที่อยู่จัดส่ง
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <dl className="divide-y divide-yimory-border/60 text-xs">
-                    <div className="flex justify-between gap-4 py-2">
-                      <dt className="text-yimory-muted">ชื่อ-นามสกุลผู้รับ</dt>
-                      <dd className="text-right font-medium text-yimory-ink">
-                        {detail.order.field_values?.shipping_name || '-'}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between gap-4 py-2">
-                      <dt className="text-yimory-muted">เบอร์โทรศัพท์</dt>
-                      <dd className="text-right font-medium text-yimory-ink">
-                        {detail.order.field_values?.shipping_phone || '-'}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between gap-4 py-2">
-                      <dt className="text-yimory-muted">ที่อยู่จัดส่ง</dt>
-                      <dd className="max-w-[65%] whitespace-pre-wrap text-right font-medium text-yimory-ink">
-                        {detail.order.field_values?.shipping_address || '-'}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              )}
 
               {/* Phase 2: Draft Proofs (order_proofs) */}
               <div className="card-minimal p-4">
