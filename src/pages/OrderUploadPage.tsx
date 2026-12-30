@@ -21,6 +21,7 @@ import { InAppBrowserBanner } from '../components/InAppBrowserBanner';
 import { ProofReviewCard } from '../components/ProofReviewCard';
 import { ScrollReveal } from '../components/ScrollReveal';
 import { SlotGrid } from '../components/SlotGrid';
+import { SlotLabelEditor } from '../components/SlotLabelEditor';
 import { StatusBadge } from '../components/StatusBadge';
 import { MotionConfettiOverlay } from '../components/ui/motion-confetti';
 import { UnlimitedPairGallery } from '../components/UnlimitedPairGallery';
@@ -35,6 +36,7 @@ import {
 } from '../lib/api';
 import { LOW_RES_THRESHOLD_PX } from '../lib/imageUtils';
 import { calculateFrame4x6Summary, isUnlimitedPairProduct } from '../lib/pairPricing';
+import { getSlotLabelFieldKey } from '../lib/slotLabels';
 import { getCourierOption, getTrackingUrl } from '../lib/tracking';
 import type {
   CustomerOrderPayload,
@@ -239,6 +241,12 @@ export function OrderUploadPage() {
 
   const handleChangeField = (key: string, value: string) => {
     const next = { ...fieldValues, [key]: value };
+    setFieldValues(next);
+    scheduleAutoSave(selectedVariant, next);
+  };
+
+  const handleChangeFieldsBatch = (updates: Record<string, string>) => {
+    const next = { ...fieldValues, ...updates };
     setFieldValues(next);
     scheduleAutoSave(selectedVariant, next);
   };
@@ -677,6 +685,17 @@ export function OrderUploadPage() {
               )}
             </div>
 
+            {/* Editable 12-Month / Slot Labels Editor (สำหรับกรอบรูป 12 เดือน / นาฬิกา ฯลฯ) */}
+            {!isUnlimitedPairs && (
+              <SlotLabelEditor
+                slots={slots}
+                fieldValues={fieldValues}
+                readOnly={readOnly}
+                onChangeField={handleChangeField}
+                onChangeFieldsBatch={handleChangeFieldsBatch}
+              />
+            )}
+
             {/* Soft warning summary (non-blocking) */}
             {(lowResCount > 0 || duplicateHashes.size > 0) && (
               <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-900">
@@ -866,6 +885,8 @@ export function OrderUploadPage() {
           token={token}
           slot={activeSlot}
           currentUpload={uploadsBySlotId.get(activeSlot.id)}
+          customLabel={fieldValues[getSlotLabelFieldKey(activeSlot.slot_key)] ?? ''}
+          allowEditLabel={!isUnlimitedPairs && slots.length > 1}
           isDuplicate={Boolean(
             uploadsBySlotId.get(activeSlot.id) &&
               duplicateHashes.has(uploadsBySlotId.get(activeSlot.id)!.file_hash),
@@ -883,6 +904,9 @@ export function OrderUploadPage() {
             setUploads((prev) => prev.filter((u) => u.slot_id !== slotId));
           }}
           onStartSwap={(slotId) => setSwapSourceSlotId(slotId)}
+          onChangeLabel={(nextVal) =>
+            handleChangeField(getSlotLabelFieldKey(activeSlot.slot_key), nextVal)
+          }
         />
       )}
 

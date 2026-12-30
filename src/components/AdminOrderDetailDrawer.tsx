@@ -29,6 +29,7 @@ import {
   getTrackingUrl,
 } from '../lib/tracking';
 import { calculateFrame4x6Summary, isUnlimitedPairProduct } from '../lib/pairPricing';
+import { getEditableLabelSlots, getModifiedSlotLabels, getResolvedSlotLabel } from '../lib/slotLabels';
 import { resolveSlotOrientation } from './UnlimitedPairGallery';
 import {
   ORDER_STATUS_META,
@@ -169,6 +170,16 @@ export function AdminOrderDetailDrawer({
     for (const f of fields) {
       const val = (order.field_values?.[f.field_key] ?? '').trim();
       if (val) lines.push(`${f.label_th}: ${val}`);
+    }
+
+    const modifiedLabels = getModifiedSlotLabels(detail.slots, order.field_values);
+    if (modifiedLabels.length > 0) {
+      lines.push('', 'ป้ายชื่อเดือน/ช่องที่ลูกค้าแก้ไข:');
+      for (const s of getEditableLabelSlots(detail.slots)) {
+        const resolved = getResolvedSlotLabel(s, order.field_values);
+        const marker = resolved !== s.label_display ? ` (เดิม: ${s.label_display})` : '';
+        lines.push(`- ช่อง ${String(s.sort_order + 1).padStart(2, '0')}: ${resolved}${marker}`);
+      }
     }
 
     const text = lines.join('\n');
@@ -707,6 +718,32 @@ export function AdminOrderDetailDrawer({
                     );
                   })}
                 </dl>
+
+                {/* แสดงป้ายชื่อเดือน/ช่องที่ลูกค้าแก้ไขเอง (ถ้ามี) */}
+                {(() => {
+                  const modified = getModifiedSlotLabels(detail.slots, detail.order.field_values);
+                  if (modified.length === 0) return null;
+                  return (
+                    <div className="mt-3 rounded-xl border border-yimory-coral/35 bg-yimory-coral-soft/45 p-3">
+                      <p className="mb-1.5 text-xs font-semibold text-yimory-brown">
+                        ✏️ ป้ายชื่อเดือน/ช่องที่ลูกค้าแก้ไข ({modified.length} ช่อง)
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5 text-xs">
+                        {modified.map(({ slot, defaultLabel, customLabel }) => (
+                          <div
+                            key={slot.id}
+                            className="rounded-lg bg-white/90 px-2.5 py-1.5 ring-1 ring-yimory-border/70"
+                          >
+                            <span className="text-[10px] text-yimory-muted line-through">
+                              {defaultLabel}
+                            </span>
+                            <p className="font-semibold text-yimory-ink">{customLabel}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Phase 2: Draft Proofs (order_proofs) */}
