@@ -54,29 +54,34 @@ function drawPromptPayBadge(
   // Outer crisp rectangular frame
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(x, y, width, height);
-  ctx.lineWidth = Math.max(2.5, height * 0.038);
+  ctx.lineWidth = Math.max(2.5, height * 0.036);
   ctx.strokeStyle = navy;
   ctx.strokeRect(x, y, width, height);
 
-  // Inner left navy pill/block for "Prompt"
-  const pad = Math.round(height * 0.14);
-  const blockW = Math.round((width - pad * 2) * 0.56);
-  const blockH = Math.round(height * 0.52);
-  const blockX = x + pad;
+  // Inner layout bounds (using absolute canvas coordinates)
+  const pad = Math.round(height * 0.13);
+  const innerLeft = x + pad;
+  const innerRight = x + width - pad;
+  const innerWidth = innerRight - innerLeft;
+
+  const blockW = Math.round(innerWidth * 0.57);
+  const blockH = Math.round(height * 0.53);
+  const blockX = innerLeft;
+  const blockRight = blockX + blockW;
   const blockY = y + height - pad - blockH;
 
+  // Left navy block for "Prompt"
   ctx.fillStyle = navy;
   ctx.fillRect(blockX, blockY, blockW, blockH);
 
-  // "Prompt" in white inside navy block
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = `700 ${Math.round(blockH * 0.72)}px "Inter", system-ui, sans-serif`;
+  ctx.font = `700 ${Math.round(blockH * 0.67)}px "Inter", system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('Prompt', blockX + blockW / 2, blockY + blockH / 2 + 1);
 
-  // Right side: Thai "พร้อมเพย์" above bold "Pay"
-  const rightCenterX = blockX + blockW + (width - pad - (blockX + blockW)) / 2;
+  // Right column: Thai "พร้อมเพย์" neatly above bold "Pay"
+  const rightCenterX = (blockRight + innerRight) / 2;
 
   ctx.fillStyle = navy;
   ctx.font = `700 ${Math.round(height * 0.21)}px "Noto Sans Thai", system-ui, sans-serif`;
@@ -84,14 +89,14 @@ function drawPromptPayBadge(
   ctx.textBaseline = 'middle';
   ctx.fillText('พร้อมเพย์', rightCenterX, y + pad + Math.round(height * 0.11));
 
-  ctx.font = `800 ${Math.round(blockH * 0.88)}px "Inter", system-ui, sans-serif`;
-  ctx.fillText('Pay', rightCenterX, blockY + blockH / 2 + 2);
+  ctx.font = `800 ${Math.round(blockH * 0.84)}px "Inter", system-ui, sans-serif`;
+  ctx.fillText('Pay', rightCenterX, blockY + blockH / 2 + 1);
 
   ctx.restore();
 }
 
 /**
- * Draws the Thai QR Payment center emblem inside the QR code
+ * Draws a crisp, symmetric Thai QR center emblem (3 navy finder squares + teal bottom-right triangle)
  * Kept compact (~14% of QR width) with QR errorCorrectionLevel='H' (30% redundancy)
  * so every Thai banking app scans instantaneously.
  */
@@ -103,46 +108,41 @@ function drawThaiQrCenterMark(
 ) {
   const half = size / 2;
   const navy = '#113A6D';
-  const teal = '#16A394';
+  const teal = '#14A697';
 
   ctx.save();
 
-  // Pure white backing with subtle rounded corners so QR modules around it stay sharp
+  // Pure white rounded-square backing so QR modules stay sharp around the emblem
   drawRoundedRect(ctx, centerX - half, centerY - half, size, size, Math.round(size * 0.18));
   ctx.fillStyle = '#FFFFFF';
   ctx.fill();
 
-  const innerPad = Math.round(size * 0.12);
-  const iconSize = size - innerPad * 2;
-  const ix = centerX - iconSize / 2;
-  const iy = centerY - iconSize / 2;
-  const strokeW = Math.max(4, Math.round(iconSize * 0.13));
+  // Translate to center and scale uniformly from a clean 64x64 coordinate grid (-32..+32)
+  ctx.translate(centerX, centerY);
+  const s = (size * 0.74) / 64;
+  ctx.scale(s, s);
 
-  // Navy rounded outer frame
-  drawRoundedRect(ctx, ix + strokeW / 2, iy + strokeW / 2, iconSize - strokeW, iconSize - strokeW, Math.round(iconSize * 0.2));
-  ctx.strokeStyle = navy;
-  ctx.lineWidth = strokeW;
-  ctx.stroke();
+  const drawFinder = (qx: number, qy: number) => {
+    drawRoundedRect(ctx, qx, qy, 26, 26, 6);
+    ctx.fillStyle = navy;
+    ctx.fill();
 
-  // White notches on left, top, right, bottom (giving the signature Thai QR cross/finder look)
-  const notch = Math.round(iconSize * 0.22);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(centerX - notch / 2, iy - 1, notch, strokeW + 2);
-  ctx.fillRect(ix - 1, centerY - notch / 2, strokeW + 2, notch);
+    drawRoundedRect(ctx, qx + 7, qy + 7, 12, 12, 2.5);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+  };
 
-  // Inner small accent bars
-  ctx.fillStyle = navy;
-  const dot = Math.round(iconSize * 0.16);
-  ctx.fillRect(ix + strokeW + 3, iy + strokeW + 3, dot, dot);
-  ctx.fillRect(ix + iconSize - strokeW - dot - 3, iy + strokeW + 3, dot, dot);
-  ctx.fillRect(ix + strokeW + 3, iy + iconSize - strokeW - dot - 3, dot, dot);
+  // Top-left, Top-right, Bottom-left navy QR finder squares
+  drawFinder(-30, -30);
+  drawFinder(4, -30);
+  drawFinder(-30, 4);
 
-  // Iconic teal bottom-right corner triangle
+  // Bottom-right signature teal triangle
   ctx.fillStyle = teal;
   ctx.beginPath();
-  ctx.moveTo(centerX + iconSize * 0.04, iy + iconSize - strokeW * 0.3);
-  ctx.lineTo(ix + iconSize + 1, iy + iconSize - strokeW * 0.3);
-  ctx.lineTo(centerX + iconSize * 0.18, centerY + iconSize * 0.05);
+  ctx.moveTo(5, 5);
+  ctx.lineTo(31, 30);
+  ctx.lineTo(5, 30);
   ctx.closePath();
   ctx.fill();
 
@@ -157,7 +157,7 @@ async function renderOfficialPromptPayCard(params: {
 }): Promise<{ dataUrl: string; blob: Blob | null }> {
   const { payload, amount, accountName, promptPayDisplay } = params;
   const W = 760;
-  const H = 1220;
+  const H = 1260;
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -176,7 +176,7 @@ async function renderOfficialPromptPayCard(params: {
   ctx.fillRect(0, 0, W, H);
 
   // 2. Top PromptPay Logo Badge (replaces bank logo for customer trust)
-  drawPromptPayBadge(ctx, W / 2, 76, 290, 96);
+  drawPromptPayBadge(ctx, W / 2, 72, 300, 98);
 
   // 3. Clear Thai heading & subtitle (matching reference layout)
   ctx.textAlign = 'center';
