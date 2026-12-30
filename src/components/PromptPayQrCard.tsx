@@ -35,25 +35,129 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function loadImage(src: string): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = src;
-  });
+/**
+ * Draws the official-style crisp vector PromptPay ("พร้อมเพย์ | PromptPay") badge
+ */
+function drawPromptPayBadge(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  topY: number,
+  width: number,
+  height: number,
+) {
+  const navy = '#113A6D';
+  const x = centerX - width / 2;
+  const y = topY;
+
+  ctx.save();
+
+  // Outer crisp rectangular frame
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(x, y, width, height);
+  ctx.lineWidth = Math.max(2.5, height * 0.038);
+  ctx.strokeStyle = navy;
+  ctx.strokeRect(x, y, width, height);
+
+  // Inner left navy pill/block for "Prompt"
+  const pad = Math.round(height * 0.14);
+  const blockW = Math.round((width - pad * 2) * 0.56);
+  const blockH = Math.round(height * 0.52);
+  const blockX = x + pad;
+  const blockY = y + height - pad - blockH;
+
+  ctx.fillStyle = navy;
+  ctx.fillRect(blockX, blockY, blockW, blockH);
+
+  // "Prompt" in white inside navy block
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `700 ${Math.round(blockH * 0.72)}px "Inter", system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Prompt', blockX + blockW / 2, blockY + blockH / 2 + 1);
+
+  // Right side: Thai "พร้อมเพย์" above bold "Pay"
+  const rightCenterX = blockX + blockW + (width - pad - (blockX + blockW)) / 2;
+
+  ctx.fillStyle = navy;
+  ctx.font = `700 ${Math.round(height * 0.21)}px "Noto Sans Thai", system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('พร้อมเพย์', rightCenterX, y + pad + Math.round(height * 0.11));
+
+  ctx.font = `800 ${Math.round(blockH * 0.88)}px "Inter", system-ui, sans-serif`;
+  ctx.fillText('Pay', rightCenterX, blockY + blockH / 2 + 2);
+
+  ctx.restore();
 }
 
-async function renderBrandedQrCard(params: {
+/**
+ * Draws the Thai QR Payment center emblem inside the QR code
+ * Kept compact (~14% of QR width) with QR errorCorrectionLevel='H' (30% redundancy)
+ * so every Thai banking app scans instantaneously.
+ */
+function drawThaiQrCenterMark(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  centerY: number,
+  size: number,
+) {
+  const half = size / 2;
+  const navy = '#113A6D';
+  const teal = '#16A394';
+
+  ctx.save();
+
+  // Pure white backing with subtle rounded corners so QR modules around it stay sharp
+  drawRoundedRect(ctx, centerX - half, centerY - half, size, size, Math.round(size * 0.18));
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+
+  const innerPad = Math.round(size * 0.12);
+  const iconSize = size - innerPad * 2;
+  const ix = centerX - iconSize / 2;
+  const iy = centerY - iconSize / 2;
+  const strokeW = Math.max(4, Math.round(iconSize * 0.13));
+
+  // Navy rounded outer frame
+  drawRoundedRect(ctx, ix + strokeW / 2, iy + strokeW / 2, iconSize - strokeW, iconSize - strokeW, Math.round(iconSize * 0.2));
+  ctx.strokeStyle = navy;
+  ctx.lineWidth = strokeW;
+  ctx.stroke();
+
+  // White notches on left, top, right, bottom (giving the signature Thai QR cross/finder look)
+  const notch = Math.round(iconSize * 0.22);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(centerX - notch / 2, iy - 1, notch, strokeW + 2);
+  ctx.fillRect(ix - 1, centerY - notch / 2, strokeW + 2, notch);
+
+  // Inner small accent bars
+  ctx.fillStyle = navy;
+  const dot = Math.round(iconSize * 0.16);
+  ctx.fillRect(ix + strokeW + 3, iy + strokeW + 3, dot, dot);
+  ctx.fillRect(ix + iconSize - strokeW - dot - 3, iy + strokeW + 3, dot, dot);
+  ctx.fillRect(ix + strokeW + 3, iy + iconSize - strokeW - dot - 3, dot, dot);
+
+  // Iconic teal bottom-right corner triangle
+  ctx.fillStyle = teal;
+  ctx.beginPath();
+  ctx.moveTo(centerX + iconSize * 0.04, iy + iconSize - strokeW * 0.3);
+  ctx.lineTo(ix + iconSize + 1, iy + iconSize - strokeW * 0.3);
+  ctx.lineTo(centerX + iconSize * 0.18, centerY + iconSize * 0.05);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
+}
+
+async function renderOfficialPromptPayCard(params: {
   payload: string;
   amount: number;
   accountName: string;
   promptPayDisplay: string;
 }): Promise<{ dataUrl: string; blob: Blob | null }> {
   const { payload, amount, accountName, promptPayDisplay } = params;
-  const W = 720;
-  const H = 960;
+  const W = 760;
+  const H = 1220;
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -63,118 +167,93 @@ async function renderBrandedQrCard(params: {
     return { dataUrl: '', blob: null };
   }
 
-  // Wait for Noto Sans Thai / Inter webfont if ready
   if (document.fonts?.ready) {
     await document.fonts.ready.catch(() => {});
   }
 
-  // 1. Warm Ivory card background
-  ctx.fillStyle = '#FAF7F1';
+  // 1. Clean pure white background (high-trust bank-style look matching reference)
+  ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, W, H);
 
-  // Outer card frame
-  drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 36);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = '#E9DFD3';
-  ctx.stroke();
+  // 2. Top PromptPay Logo Badge (replaces bank logo for customer trust)
+  drawPromptPayBadge(ctx, W / 2, 76, 290, 96);
 
-  // Clip inner card
-  ctx.save();
-  drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 36);
-  ctx.clip();
-
-  // 2. Official Thai QR Payment deep navy top header
-  ctx.fillStyle = '#113566';
-  ctx.fillRect(24, 24, W - 48, 92);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '700 26px "Inter", "Noto Sans Thai", system-ui, sans-serif';
+  // 3. Clear Thai heading & subtitle (matching reference layout)
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('THAI QR PAYMENT  •  PromptPay', W / 2, 70);
 
-  // 3. YIMORY Brand Logo
-  const logoImg = await loadImage('/logo-full.png');
-  if (logoImg && logoImg.naturalWidth > 0) {
-    const targetH = 54;
-    const targetW = (logoImg.naturalWidth / logoImg.naturalHeight) * targetH;
-    ctx.drawImage(logoImg, (W - targetW) / 2, 138, targetW, targetH);
-  } else {
-    ctx.fillStyle = '#5A4032';
-    ctx.font = '700 34px "Inter", "Noto Sans Thai", system-ui, sans-serif';
-    ctx.fillText('yimory.', W / 2, 166);
-  }
+  ctx.fillStyle = '#1E242B';
+  ctx.font = '700 40px "Noto Sans Thai", "Inter", system-ui, sans-serif';
+  ctx.fillText('สแกน QR เพื่อโอนเข้าบัญชี', W / 2, 224);
 
-  // 4. Crisp QR Code container
-  const qrBoxSize = 420;
-  const qrBoxX = (W - qrBoxSize) / 2;
-  const qrBoxY = 212;
+  ctx.fillStyle = '#525B66';
+  ctx.font = '400 24px "Noto Sans Thai", "Inter", system-ui, sans-serif';
+  ctx.fillText('QR นี้ใช้สำหรับโอนเงินไปยังหมายเลขพร้อมเพย์ผู้รับเงิน', W / 2, 274);
 
-  drawRoundedRect(ctx, qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 24);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = '#EFE6DA';
-  ctx.stroke();
+  // 4. HUGE crisp QR Code (~74% of card width, matching reference image 2)
+  const qrSize = 576;
+  const qrX = Math.round((W - qrSize) / 2);
+  const qrY = 320;
 
   const qrCanvas = document.createElement('canvas');
   await QRCode.toCanvas(qrCanvas, payload, {
-    width: 376,
-    margin: 2,
-    errorCorrectionLevel: 'M',
+    width: qrSize,
+    margin: 1,
+    errorCorrectionLevel: 'H',
     color: {
-      dark: '#111827',
+      dark: '#000000',
       light: '#FFFFFF',
     },
   });
-  ctx.drawImage(qrCanvas, qrBoxX + 22, qrBoxY + 22, 376, 376);
+  ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
 
-  // 5. Amount section (locked exact amount)
+  // Crisp Thai QR center mark inside the huge QR
+  drawThaiQrCenterMark(ctx, W / 2, qrY + qrSize / 2, 88);
+
+  // 5. Locked Payment Amount (clear & prominent right under the QR)
   const hasLockedAmount = amount > 0;
-  const amountText = hasLockedAmount
-    ? `฿${amount.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    : 'ระบุยอดโอนเอง';
+  let infoTopY = qrY + qrSize + 44;
 
-  // Badge pill
-  const badgeText = hasLockedAmount ? 'ยอดชำระ (ล็อกยอดอัตโนมัติ)' : 'สแกนพร้อมเพย์เพื่อชำระเงิน';
-  ctx.font = '600 20px "Noto Sans Thai", "Inter", system-ui, sans-serif';
-  const badgeW = ctx.measureText(badgeText).width + 44;
-  drawRoundedRect(ctx, (W - badgeW) / 2, 654, badgeW, 38, 19);
-  ctx.fillStyle = '#FDF1ED';
-  ctx.fill();
-  ctx.fillStyle = '#A65D45';
-  ctx.fillText(badgeText, W / 2, 673);
+  if (hasLockedAmount) {
+    const amountStr = `฿${amount.toLocaleString('th-TH', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+    const pillW = 360;
+    const pillH = 74;
+    drawRoundedRect(ctx, (W - pillW) / 2, infoTopY, pillW, pillH, 37);
+    ctx.fillStyle = '#F0F5FB';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#D5E2F1';
+    ctx.stroke();
 
-  // Big bold total
-  ctx.fillStyle = '#382B24';
-  ctx.font = '700 54px "Inter", "Noto Sans Thai", system-ui, sans-serif';
-  ctx.fillText(amountText, W / 2, 738);
+    ctx.fillStyle = '#113A6D';
+    ctx.font = '700 40px "Inter", "Noto Sans Thai", system-ui, sans-serif';
+    ctx.fillText(amountStr, W / 2, infoTopY + pillH / 2 + 1);
 
-  // Divider
-  ctx.strokeStyle = '#EFE6DA';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(84, 786);
-  ctx.lineTo(W - 84, 786);
-  ctx.stroke();
+    infoTopY += pillH + 38;
+  } else {
+    infoTopY += 16;
+  }
 
-  // 6. Account name & PromptPay ID
-  ctx.fillStyle = '#382B24';
-  ctx.font = '600 26px "Noto Sans Thai", "Inter", system-ui, sans-serif';
-  ctx.fillText(accountName || 'YIMORY STUDIO', W / 2, 828);
+  // 6. Recipient Details (matching reference image 2 hierarchy)
+  ctx.fillStyle = '#7A838E';
+  ctx.font = '500 24px "Noto Sans Thai", "Inter", system-ui, sans-serif';
+  ctx.fillText('โอนไปยังพร้อมเพย์หมายเลข', W / 2, infoTopY);
 
-  ctx.fillStyle = '#785F50';
-  ctx.font = '500 22px "Inter", "Noto Sans Thai", system-ui, sans-serif';
-  ctx.fillText(`พร้อมเพย์ : ${promptPayDisplay}`, W / 2, 864);
+  ctx.fillStyle = '#1E242B';
+  ctx.font = '700 32px "Inter", "Noto Sans Thai", system-ui, sans-serif';
+  ctx.fillText(promptPayDisplay, W / 2, infoTopY + 44);
 
-  // Footer
-  ctx.fillStyle = '#9C877A';
-  ctx.font = '500 18px "Noto Sans Thai", "Inter", system-ui, sans-serif';
-  ctx.fillText('สแกนจ่ายได้ทุกแอปธนาคาร  •  โอนแล้วส่งสลิปในแชทได้เลยครับ', W / 2, 906);
+  ctx.fillStyle = '#1E242B';
+  ctx.font = '700 32px "Noto Sans Thai", "Inter", system-ui, sans-serif';
+  ctx.fillText(accountName || 'นาย ฤทธิกุล จ๋อมแก้ว', W / 2, infoTopY + 94);
 
-  ctx.restore();
+  // Subtle bottom promptpay footer line
+  ctx.fillStyle = '#8F98A3';
+  ctx.font = '500 20px "Noto Sans Thai", "Inter", system-ui, sans-serif';
+  ctx.fillText('THAI QR PAYMENT • สแกนจ่ายได้ทุกแอปธนาคาร', W / 2, H - 46);
 
   const dataUrl = canvas.toDataURL('image/png');
   const blob = await new Promise<Blob | null>((resolve) =>
@@ -216,7 +295,7 @@ export function PromptPayQrCard({
       return;
     }
 
-    void renderBrandedQrCard({
+    void renderOfficialPromptPayCard({
       payload,
       amount,
       accountName,
@@ -275,7 +354,7 @@ export function PromptPayQrCard({
     if (!cardDataUrl) return;
     const link = document.createElement('a');
     link.href = cardDataUrl;
-    link.download = `YIMORY-QR-${Math.max(0, Math.round(amount))}.png`;
+    link.download = `PromptPay-QR-${Math.max(0, Math.round(amount))}.png`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -286,12 +365,12 @@ export function PromptPayQrCard({
     if (!blob) return;
     setActionHint(null);
     try {
-      const file = new File([blob], `YIMORY-QR-${Math.max(0, Math.round(amount))}.png`, {
+      const file = new File([blob], `PromptPay-QR-${Math.max(0, Math.round(amount))}.png`, {
         type: 'image/png',
       });
       await navigator.share({
         files: [file],
-        title: `QR ชำระเงิน YIMORY ฿${amount.toLocaleString('th-TH')}`,
+        title: `QR พร้อมเพย์ ฿${amount.toLocaleString('th-TH')}`,
       });
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
@@ -335,7 +414,7 @@ export function PromptPayQrCard({
               inputMode="numeric"
               value={draftId}
               onChange={(e) => setDraftId(sanitizePromptPayDigits(e.target.value).slice(0, 15))}
-              placeholder="เช่น 0812345678 หรือเลขบัตร 13 หลัก"
+              placeholder="เช่น 0963646949 หรือเลขบัตร 13 หลัก"
               className="input-minimal flex-1 py-2 font-mono text-sm"
             />
             <div className="flex gap-2">
@@ -369,8 +448,8 @@ export function PromptPayQrCard({
         </div>
       ) : (
         <>
-          {/* Rendered Branded QR Card */}
-          <div className="mx-auto max-w-[260px] overflow-hidden rounded-2xl border border-yimory-border bg-white shadow-soft">
+          {/* Rendered Official-Style PromptPay QR Card */}
+          <div className="mx-auto max-w-[300px] overflow-hidden rounded-2xl border border-yimory-border bg-white shadow-soft">
             {cardDataUrl ? (
               <img
                 src={cardDataUrl}
@@ -378,7 +457,7 @@ export function PromptPayQrCard({
                 className="block h-auto w-full select-none"
               />
             ) : (
-              <div className="flex aspect-[3/4] items-center justify-center text-xs text-yimory-muted">
+              <div className="flex aspect-[3/5] items-center justify-center text-xs text-yimory-muted">
                 กำลังสร้าง QR Code...
               </div>
             )}
@@ -396,7 +475,7 @@ export function PromptPayQrCard({
               type="button"
               disabled={!cardDataUrl}
               onClick={() => void handleCopyQrImage()}
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#113566] px-3 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition hover:bg-[#194685] active:scale-[0.97] disabled:opacity-50"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#113A6D] px-3 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition hover:bg-[#194C8C] active:scale-[0.97] disabled:opacity-50"
             >
               {copiedImg ? (
                 <>

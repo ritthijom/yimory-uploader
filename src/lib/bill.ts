@@ -41,7 +41,7 @@ export const DEFAULT_BILL_SETTINGS: BillSettings = {
   bankName: 'ธนาคารคลิกซ์ (CLICK)',
   accountNumber: '1664646659',
   accountName: 'นายฤทธิกุล จ๋อมแก้ว',
-  promptPayId: '',
+  promptPayId: '0963646949',
   footerNote: 'โอนแล้วแจ้งสลิป + ชื่อที่อยู่เบอร์โทรได้เลยครับ 🙏',
   codFooterNote: 'แจ้งชื่อ ที่อยู่ เบอร์โทรสำหรับจัดส่งได้เลยครับ 🙏',
   defaultShipping: 50,
@@ -64,7 +64,12 @@ export function loadBillSettings(): BillSettings {
   try {
     const raw = window.localStorage.getItem(BILL_SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_BILL_SETTINGS;
-    return { ...DEFAULT_BILL_SETTINGS, ...(JSON.parse(raw) as Partial<BillSettings>) };
+    const parsed = JSON.parse(raw) as Partial<BillSettings>;
+    return {
+      ...DEFAULT_BILL_SETTINGS,
+      ...parsed,
+      promptPayId: parsed.promptPayId?.trim() || DEFAULT_BILL_SETTINGS.promptPayId,
+    };
   } catch {
     return DEFAULT_BILL_SETTINGS;
   }
