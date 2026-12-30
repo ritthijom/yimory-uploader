@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   ChevronDown,
   ChevronUp,
+  Flame,
   ImagePlus,
   Images,
   Loader2,
@@ -10,6 +11,9 @@ import {
   Plus,
   RectangleHorizontal,
   RectangleVertical,
+  RotateCw,
+  Sparkles,
+  Star,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -45,6 +49,8 @@ interface UnlimitedPairGalleryProps {
   onChangeFrameCount?: (nextCount: number) => void;
   onSlotsExpanded: (nextSlots: ProductSlot[]) => void;
   onBatchUploaded: (newUploads: OrderUpload[]) => void;
+  /** Optional override for local interactive preview demo */
+  onCustomAddPhotos?: (suggestedCount: number) => void;
   externalAddTrigger?: number;
 }
 
@@ -86,6 +92,7 @@ export function UnlimitedPairGallery({
   onChangeFrameCount,
   onSlotsExpanded,
   onBatchUploaded,
+  onCustomAddPhotos,
   externalAddTrigger = 0,
 }: UnlimitedPairGalleryProps) {
   const multiInputRef = useRef<HTMLInputElement | null>(null);
@@ -134,7 +141,6 @@ export function UnlimitedPairGallery({
     [slots],
   );
 
-  // Price preview reflects the larger of chosen frame slots or uploaded photos
   const activeFrameTarget = Math.max(visibleCount, uploads.length);
   const summary = useMemo(
     () => calculateFrame4x6Summary(activeFrameTarget),
@@ -189,9 +195,13 @@ export function UnlimitedPairGallery({
     void ensureCapacity(visibleCount + 2);
   };
 
-  const handleTriggerMultiUpload = () => {
+  const handleTriggerMultiUpload = (suggestedCount = 2) => {
     if (readOnly || batchProgress) return;
     setBatchError(null);
+    if (onCustomAddPhotos) {
+      onCustomAddPhotos(suggestedCount);
+      return;
+    }
     multiInputRef.current?.click();
   };
 
@@ -274,8 +284,6 @@ export function UnlimitedPairGallery({
   };
 
   const canDecrease = !readOnly && visibleCount > minAllowedFrames;
-  // Show milestone upsell cards once customer fills all visible frames (2->4, 4->6, 6+ unlimited)
-  const allVisibleFilled = uploads.length >= visibleCount && !uploadedSummary.isOdd;
 
   return (
     <div className="space-y-4">
@@ -290,16 +298,16 @@ export function UnlimitedPairGallery({
         />
       )}
 
-      {/* Top Summary & Prominent Add-Photo Action Card */}
-      <div className="rounded-2xl border border-yimory-border bg-white p-4 sm:p-5 shadow-soft space-y-4">
-        {/* Price + Adjustable Frame Count Stepper */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Top Summary & Balanced Control Card */}
+      <div className="rounded-2xl border border-yimory-border bg-white p-4 sm:p-5 shadow-soft space-y-3.5">
+        {/* Row 1: Symmetrical Price Summary */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="flex flex-wrap items-baseline gap-2">
               <span className="text-lg sm:text-xl font-bold text-yimory-ink tabular-nums">
                 {summary.billableFrames} กรอบ ({summary.billablePairs} คู่)
               </span>
-              <span className="text-xl sm:text-2xl font-bold text-yimory-coral tabular-nums">
+              <span className="text-xl sm:text-2xl font-extrabold text-[#A65D45] tabular-nums">
                 ฿{formatBaht(summary.promoPrice)}
               </span>
               {summary.savings > 0 && (
@@ -309,55 +317,59 @@ export function UnlimitedPairGallery({
               )}
             </div>
             <p className="mt-0.5 text-xs text-yimory-muted">
-              ใส่รูปแล้ว{' '}
-              <strong className="text-yimory-ink">
-                {uploads.length}/{visibleCount}
-              </strong>{' '}
-              รูป • ปรับเพิ่ม-ลดจำนวนกรอบเองได้ตลอด
+              ปรับแนวตั้ง/แนวนอนอัตโนมัติตามรูป หรือแตะสลับเองได้ทุกกรอบ
             </p>
           </div>
-
-          {/* Customer-adjustable Frame Count Stepper (-2 / count / +2) */}
-          {!readOnly && (
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-yimory-border bg-yimory-bg p-1">
-              <button
-                type="button"
-                disabled={!canDecrease}
-                onClick={handleDecreasePair}
-                aria-label="ลดจำนวนกรอบ 2 กรอบ"
-                title={canDecrease ? 'ลด 2 กรอบ' : 'ลบรูปก่อนจึงลดจำนวนกรอบได้'}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-yimory-ink shadow-sm transition hover:bg-yimory-sand active:scale-95 disabled:opacity-35"
-              >
-                <Minus className="h-4 w-4" />
-              </button>
-              <span className="min-w-[74px] text-center text-xs sm:text-sm font-bold text-yimory-ink tabular-nums">
-                {visibleCount} กรอบ
-              </span>
-              <button
-                type="button"
-                disabled={expandingSlots}
-                onClick={handleIncreasePair}
-                aria-label="เพิ่มจำนวนกรอบ 2 กรอบ"
-                title="เพิ่มอีก 2 กรอบ (1 คู่)"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-yimory-coral text-white shadow-sm transition hover:bg-yimory-coral-hover active:scale-95 disabled:opacity-50"
-              >
-                {expandingSlots ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Plus className="h-4 w-4" />
-                )}
-              </button>
-            </div>
-          )}
+          <span className="rounded-full bg-yimory-sand/80 px-3 py-1 text-xs font-semibold text-yimory-brown tabular-nums">
+            ใส่แล้ว {uploads.length}/{visibleCount} รูป
+          </span>
         </div>
 
-        {/* BIG Prominent Full-Width Add Photo CTA Button */}
+        {/* Row 2: Symmetrical Full-Width Frame Count Stepper (Balanced Left & Right!) */}
+        {!readOnly && (
+          <div className="grid grid-cols-3 items-center gap-2 rounded-2xl border border-yimory-border bg-yimory-bg/85 p-1.5">
+            <button
+              type="button"
+              disabled={!canDecrease}
+              onClick={handleDecreasePair}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-yimory-border bg-white px-2.5 py-2 text-xs sm:text-sm font-semibold text-yimory-ink shadow-sm transition hover:bg-yimory-sand/60 active:scale-[0.97] disabled:opacity-40"
+            >
+              <Minus className="h-4 w-4" />
+              <span>ลด 2 กรอบ</span>
+            </button>
+
+            <div className="text-center">
+              <p className="text-sm sm:text-base font-bold text-yimory-ink tabular-nums leading-tight">
+                {visibleCount} กรอบ
+              </p>
+              <p className="text-[10px] sm:text-[11px] text-yimory-muted">
+                {Math.ceil(visibleCount / 2)} คู่
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={expandingSlots}
+              onClick={handleIncreasePair}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-[#A65D45]/40 bg-white px-2.5 py-2 text-xs sm:text-sm font-semibold text-[#A65D45] shadow-sm transition hover:bg-[#FDF1ED] active:scale-[0.97] disabled:opacity-50"
+            >
+              {expandingSlots ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Plus className="h-4 w-4" />
+              )}
+              <span>เพิ่ม 2 กรอบ</span>
+            </button>
+          </div>
+        )}
+
+        {/* Row 3: High-Contrast Bold Warm Terracotta Primary Upload CTA */}
         {!readOnly && (
           <button
             type="button"
             disabled={Boolean(batchProgress) || expandingSlots}
-            onClick={handleTriggerMultiUpload}
-            className="flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-2xl bg-yimory-coral px-5 py-3.5 text-base sm:text-lg font-bold text-white shadow-[0_8px_22px_rgba(226,137,113,0.36)] transition-all duration-200 hover:bg-yimory-coral-hover hover:shadow-[0_10px_26px_rgba(226,137,113,0.45)] active:scale-[0.98] disabled:opacity-60"
+            onClick={() => handleTriggerMultiUpload(2)}
+            className="flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-[#B8563A] to-[#96422B] px-5 py-3.5 text-base sm:text-lg font-bold text-white shadow-[0_10px_24px_rgba(166,93,69,0.36)] transition-all duration-200 hover:brightness-105 hover:shadow-[0_12px_28px_rgba(166,93,69,0.44)] active:scale-[0.98] disabled:opacity-60"
           >
             {batchProgress ? (
               <>
@@ -373,15 +385,15 @@ export function UnlimitedPairGallery({
           </button>
         )}
 
-        {/* Minimal 3-step price rail + expandable full table */}
+        {/* Row 4: Clean 3-Tier Price Rail + Full Pricing Table Toggle */}
         <div className="flex items-center justify-between gap-1.5 border-t border-yimory-border/70 pt-3 text-[11px] sm:text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             {[
               { frames: 2, label: '2 กรอบ ฿99' },
-              { frames: 4, label: '4 กรอบ ฿189' },
-              { frames: 6, label: '6 กรอบ ฿269' },
+              { frames: 4, label: '⭐ 4 กรอบ ฿189' },
+              { frames: 6, label: '🔥 6 กรอบ ฿269' },
             ].map((step) => {
-              const active = activeFrameTarget >= step.frames;
+              const active = uploads.length >= step.frames;
               return (
                 <span
                   key={step.frames}
@@ -400,7 +412,7 @@ export function UnlimitedPairGallery({
           <button
             type="button"
             onClick={() => setShowPricingTable((v) => !v)}
-            className="inline-flex shrink-0 items-center gap-0.5 font-medium text-yimory-muted hover:text-yimory-coral"
+            className="inline-flex shrink-0 items-center gap-0.5 font-medium text-yimory-muted hover:text-[#A65D45]"
           >
             ราคาทั้งหมด
             {showPricingTable ? (
@@ -438,7 +450,7 @@ export function UnlimitedPairGallery({
                     <td className="px-3 py-1.5 text-right text-yimory-muted line-through">
                       ฿{formatBaht(row.normalPrice)}
                     </td>
-                    <td className="px-3 py-1.5 text-right font-bold text-yimory-coral">
+                    <td className="px-3 py-1.5 text-right font-bold text-[#A65D45]">
                       ฿{formatBaht(row.promoPrice)}
                     </td>
                     <td className="px-3 py-1.5 text-right text-emerald-700">
@@ -458,7 +470,7 @@ export function UnlimitedPairGallery({
         </div>
       )}
 
-      {/* Clean 2-Column White 4x6 Frame Grid (Supports Both Portrait 4x6 & Landscape 6x4) */}
+      {/* Clean 2-Column White 4x6 Frame Grid (Auto + 1-Tap Orientation Flip) */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4">
         {displayedSlots.map((slot) => {
           const upload = uploadsBySlotId.get(slot.id);
@@ -478,7 +490,7 @@ export function UnlimitedPairGallery({
               key={slot.id}
               className="flex flex-col rounded-2xl border border-yimory-border/80 bg-yimory-sand/30 p-2.5 sm:p-3"
             >
-              <div className="flex min-h-[210px] sm:min-h-[260px] items-center justify-center">
+              <div className="flex min-h-[210px] sm:min-h-[255px] items-center justify-center">
                 <button
                   type="button"
                   onClick={() => onSelectSlot(slot)}
@@ -486,12 +498,12 @@ export function UnlimitedPairGallery({
                     isLandscape ? 'w-full' : 'w-[80%] sm:w-[76%]'
                   } ${
                     isSwapSource
-                      ? 'ring-2 ring-yimory-coral'
+                      ? 'ring-2 ring-[#A65D45]'
                       : isSwapTarget
-                        ? 'ring-2 ring-dashed ring-yimory-coral'
+                        ? 'ring-2 ring-dashed ring-[#A65D45]'
                         : upload
                           ? 'ring-[#E5DCD0] hover:-translate-y-0.5'
-                          : 'ring-dashed ring-yimory-border hover:ring-yimory-coral'
+                          : 'ring-dashed ring-yimory-border hover:ring-[#A65D45]'
                   }`}
                 >
                   <div
@@ -508,7 +520,7 @@ export function UnlimitedPairGallery({
                       />
                     ) : (
                       <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-2 text-center">
-                        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-yimory-coral text-white shadow-sm transition group-hover:scale-110">
+                        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#A65D45] text-white shadow-sm transition group-hover:scale-110">
                           <ImagePlus className="h-5 w-5" />
                         </span>
                         <span className="text-xs sm:text-sm font-bold text-yimory-ink">
@@ -531,8 +543,8 @@ export function UnlimitedPairGallery({
                     )}
 
                     {isSwapTarget && (
-                      <span className="absolute inset-0 flex items-center justify-center bg-yimory-coral/20">
-                        <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-yimory-coral shadow">
+                      <span className="absolute inset-0 flex items-center justify-center bg-[#A65D45]/20">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#A65D45] shadow">
                           <ArrowLeftRight className="h-3 w-3" />
                           สลับ
                         </span>
@@ -542,55 +554,57 @@ export function UnlimitedPairGallery({
                 </button>
               </div>
 
-              {/* Simple 1-Tap Portrait / Landscape Toggle per Frame */}
-              <div className="mt-2.5 flex items-center justify-between gap-1">
-                <span className="text-[11px] font-semibold text-yimory-brown">
-                  กรอบ {slot.sort_order + 1}
-                </span>
-
+              {/* Intuitive 1-Tap Orientation Flip Button (Big, clear icon + label!) */}
+              <div className="mt-2.5">
                 {readOnly ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-yimory-muted ring-1 ring-yimory-border">
-                    {isLandscape ? (
-                      <>
-                        <RectangleHorizontal className="h-3 w-3" />
-                        แนวนอน
-                      </>
-                    ) : (
-                      <>
-                        <RectangleVertical className="h-3 w-3" />
-                        แนวตั้ง
-                      </>
-                    )}
-                  </span>
-                ) : (
-                  <div className="inline-flex rounded-full bg-white p-0.5 ring-1 ring-yimory-border">
-                    <button
-                      type="button"
-                      onClick={() => onChangeOrientation(slot.slot_key, 'portrait')}
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold transition ${
-                        !isLandscape
-                          ? 'bg-yimory-ink text-white'
-                          : 'text-yimory-muted hover:text-yimory-ink'
-                      }`}
-                      title="กรอบแนวตั้ง 4×6"
-                    >
-                      <RectangleVertical className="h-3 w-3" />
-                      ตั้ง
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onChangeOrientation(slot.slot_key, 'landscape')}
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold transition ${
-                        isLandscape
-                          ? 'bg-yimory-ink text-white'
-                          : 'text-yimory-muted hover:text-yimory-ink'
-                      }`}
-                      title="กรอบแนวนอน 6×4"
-                    >
-                      <RectangleHorizontal className="h-3 w-3" />
-                      นอน
-                    </button>
+                  <div className="flex items-center justify-between px-1 text-[11px]">
+                    <span className="font-semibold text-yimory-brown">
+                      กรอบที่ {slot.sort_order + 1}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 font-semibold text-yimory-muted ring-1 ring-yimory-border">
+                      {isLandscape ? (
+                        <>
+                          <RectangleHorizontal className="h-3.5 w-3.5" />
+                          แนวนอน 6×4
+                        </>
+                      ) : (
+                        <>
+                          <RectangleVertical className="h-3.5 w-3.5" />
+                          แนวตั้ง 4×6
+                        </>
+                      )}
+                    </span>
                   </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeOrientation(
+                        slot.slot_key,
+                        isLandscape ? 'portrait' : 'landscape',
+                      )
+                    }
+                    className="flex min-h-[38px] w-full items-center justify-between gap-1.5 rounded-xl border border-yimory-border bg-white px-2.5 py-1.5 text-xs font-semibold text-yimory-ink shadow-sm transition hover:border-[#A65D45]/50 hover:bg-[#FDF1ED]/60 active:scale-[0.97]"
+                    title="แตะเพื่อสลับกรอบแนวตั้ง / แนวนอน"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      {isLandscape ? (
+                        <>
+                          <RectangleHorizontal className="h-4 w-4 text-[#A65D45]" />
+                          <span>แนวนอน</span>
+                        </>
+                      ) : (
+                        <>
+                          <RectangleVertical className="h-4 w-4 text-[#A65D45]" />
+                          <span>แนวตั้ง</span>
+                        </>
+                      )}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-yimory-sand/80 px-2 py-0.5 text-[10px] font-semibold text-yimory-brown">
+                      <RotateCw className="h-3 w-3" />
+                      สลับ
+                    </span>
+                  </button>
                 )}
               </div>
             </div>
@@ -599,13 +613,29 @@ export function UnlimitedPairGallery({
       </div>
 
       {/* =====================================================================
-          CLEAN SINGLE-CTA UPSELL CARD (Prominent full-width button on mobile!)
+          PLUS SALE / UPSELL ENGINE (Always visible & responsive at every stage!)
          ===================================================================== */}
+
+      {/* Stage 0: Before uploading 2 photos -> Clear warm teaser of Plus Sale tiers */}
+      {!readOnly && uploads.length === 0 && (
+        <div className="rounded-2xl border border-yimory-border bg-gradient-to-r from-[#FDF1ED]/70 via-white to-yimory-sun-soft/50 px-4 py-3.5 text-xs sm:text-sm text-yimory-brown">
+          <div className="flex items-start gap-2.5">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#A65D45]" />
+            <p className="leading-relaxed">
+              <strong className="text-yimory-ink">ยิ่งเพิ่มรูป ยิ่งประหยัด!</strong>{' '}
+              2 กรอบ <strong>฿99</strong> • 4 กรอบเหลือ <strong>฿189</strong> (ประหยัด ฿9) • 6 กรอบเหลือ{' '}
+              <strong className="text-[#A65D45]">฿269</strong> (ประหยัด ฿28)
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Odd count nudge (1, 3, 5, 7... photos) */}
       {!readOnly && uploadedSummary.isOdd && (
-        <div className="space-y-3 rounded-2xl border border-amber-300 bg-amber-50/85 p-4">
+        <div className="space-y-3 rounded-2xl border-2 border-amber-300 bg-amber-50/85 p-4 shadow-soft animate-yimory-pop">
           <div>
             <p className="text-sm sm:text-base font-bold text-amber-950">
-              อีกแค่ 1 รูป ครบ {uploadedSummary.billableFrames} กรอบพอดี (฿{formatBaht(uploadedSummary.promoPrice)})
+              ✨ อีกแค่ 1 รูป ครบ {uploadedSummary.billableFrames} กรอบพอดี (฿{formatBaht(uploadedSummary.promoPrice)})
             </p>
             <p className="text-xs text-amber-900/80">
               ใส่เพิ่มอีก 1 รูปจะได้กรอบครบคู่โดยไม่เสียเงินเพิ่มค่ะ
@@ -614,8 +644,8 @@ export function UnlimitedPairGallery({
           <button
             type="button"
             disabled={Boolean(batchProgress)}
-            onClick={handleTriggerMultiUpload}
-            className="btn-primary min-h-[48px] w-full rounded-2xl text-sm sm:text-base font-bold"
+            onClick={() => handleTriggerMultiUpload(1)}
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#B8563A] to-[#96422B] px-4 py-3 text-sm sm:text-base font-bold text-white shadow-md transition hover:brightness-105 active:scale-[0.98]"
           >
             <Plus className="h-5 w-5" />
             เพิ่มอีก 1 รูปให้ครบคู่
@@ -623,24 +653,27 @@ export function UnlimitedPairGallery({
         </div>
       )}
 
-      {!readOnly && allVisibleFilled && uploads.length === 2 && (
-        <div className="space-y-3 rounded-2xl border-2 border-yimory-coral/50 bg-gradient-to-r from-yimory-coral-soft/80 via-white to-yimory-sun-soft/60 p-4 sm:p-5 shadow-soft animate-yimory-pop">
+      {/* PLUS SALE STAGE 1: Completed 2 photos -> Push warmly to 4 frames (+฿90)! */}
+      {!readOnly && uploads.length === 2 && (
+        <div className="space-y-3 rounded-2xl border-2 border-[#A65D45]/55 bg-gradient-to-br from-[#FDF1ED] via-white to-yimory-sun-soft/65 p-4 sm:p-5 shadow-frame animate-yimory-pop">
           <div>
-            <span className="inline-block rounded-full bg-yimory-coral px-2.5 py-0.5 text-[11px] font-bold text-white">
-              ⭐ แนะนำ • เพิ่มอีกแค่ ฿90
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#A65D45] px-3 py-1 text-[11px] font-bold text-white shadow-sm">
+              <Star className="h-3.5 w-3.5 fill-current" />
+              โปรเพิ่มคู่ยอดนิยม • เพิ่มอีกแค่ ฿90
             </span>
-            <p className="mt-1.5 text-base sm:text-lg font-bold text-yimory-brown">
-              เพิ่มอีก 2 รูป เป็น 4 กรอบ เพียง ฿189
+            <p className="mt-2 text-base sm:text-lg font-bold text-yimory-brown">
+              ครบ 2 รูปแล้ว! เพิ่มอีก 2 รูปเป็น 4 กรอบ เพียง ฿189
             </p>
-            <p className="text-xs sm:text-sm text-yimory-muted">
-              จากปกติ <span className="line-through">฿198</span> • ประหยัดทันที ฿9 (เฉลี่ยกรอบละ 47.25.-)
+            <p className="mt-0.5 text-xs sm:text-sm text-yimory-muted">
+              จากปกติ <span className="line-through">฿198</span> • ประหยัดทันที{' '}
+              <strong className="text-emerald-700">฿9</strong> (เฉลี่ยกรอบละ 47.25.-) 🤍
             </p>
           </div>
           <button
             type="button"
             disabled={Boolean(batchProgress) || expandingSlots}
-            onClick={handleTriggerMultiUpload}
-            className="btn-primary min-h-[50px] w-full rounded-2xl text-base font-bold"
+            onClick={() => handleTriggerMultiUpload(2)}
+            className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#B8563A] to-[#96422B] px-5 py-3 text-base font-bold text-white shadow-[0_8px_20px_rgba(166,93,69,0.34)] transition hover:brightness-105 active:scale-[0.98]"
           >
             <Plus className="h-5 w-5" />
             เพิ่มอีก 2 รูป (รวม 4 กรอบ ฿189)
@@ -648,49 +681,58 @@ export function UnlimitedPairGallery({
         </div>
       )}
 
-      {!readOnly && allVisibleFilled && uploads.length === 4 && (
-        <div className="space-y-3 rounded-2xl border-2 border-emerald-400/70 bg-gradient-to-r from-emerald-50/90 via-white to-yimory-coral-soft/60 p-4 sm:p-5 shadow-soft animate-yimory-pop">
+      {/* PLUS SALE STAGE 2: Completed 4 photos -> Push strongly to 6 frames (+฿80 drop)! */}
+      {!readOnly && uploads.length === 4 && (
+        <div className="space-y-3 rounded-2xl border-2 border-emerald-500/65 bg-gradient-to-br from-emerald-50/90 via-white to-[#FDF1ED]/80 p-4 sm:p-5 shadow-frame animate-yimory-pop">
           <div>
-            <span className="inline-block rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
-              🔥 คุ้มสุด! คู่ที่ 3 เพิ่มแค่ +฿80
-            </span>
-            <p className="mt-1.5 text-base sm:text-lg font-bold text-yimory-brown">
-              เพิ่มอีก 2 รูป เป็น 6 กรอบ เพียง ฿269
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                🎉 ประหยัดไปแล้ว ฿9
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#A65D45] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                <Flame className="h-3.5 w-3.5" />
+                คู่ที่ 3 ลดแรงสุด +฿80!
+              </span>
+            </div>
+            <p className="mt-2 text-base sm:text-lg font-bold text-yimory-brown">
+              เพิ่มอีก 2 รูปเป็น 6 กรอบ จ่ายเพิ่มแค่ ฿80 เท่านั้น!
             </p>
-            <p className="text-xs sm:text-sm text-yimory-muted">
-              ประหยัดรวม <strong className="text-emerald-700">฿28</strong> • คู่เพิ่มตกกรอบละ 40.- เท่านั้น
+            <p className="mt-0.5 text-xs sm:text-sm text-yimory-muted">
+              รวม 6 กรอบเพียง <strong className="text-[#A65D45]">฿269</strong> • ประหยัดรวม{' '}
+              <strong className="text-emerald-700">฿28</strong> (คู่เพิ่มตกกรอบละ 40.- เท่านั้น 🌷)
             </p>
           </div>
           <button
             type="button"
             disabled={Boolean(batchProgress) || expandingSlots}
-            onClick={handleTriggerMultiUpload}
-            className="btn-primary min-h-[50px] w-full rounded-2xl text-base font-bold"
+            onClick={() => handleTriggerMultiUpload(2)}
+            className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#B8563A] to-[#96422B] px-5 py-3 text-base font-bold text-white shadow-[0_8px_20px_rgba(166,93,69,0.34)] transition hover:brightness-105 active:scale-[0.98]"
           >
-            <Plus className="h-5 w-5" />
-            เพิ่มอีก 2 รูป (+฿80 • รวม 6 กรอบ ฿269)
+            <Flame className="h-5 w-5" />
+            รับโปรเพิ่มอีก 2 รูป (+฿80 • รวม 6 กรอบ ฿269)
           </button>
         </div>
       )}
 
-      {!readOnly && allVisibleFilled && uploads.length >= 6 && (
-        <div className="space-y-3 rounded-2xl border border-emerald-300 bg-emerald-50/65 p-4">
+      {/* PLUS SALE STAGE 3: 6+ photos (Unlimited pairs at +฿80/pair!) */}
+      {!readOnly && uploads.length >= 6 && !uploadedSummary.isOdd && (
+        <div className="space-y-3 rounded-2xl border-2 border-emerald-300 bg-emerald-50/70 p-4 shadow-soft">
           <div>
             <p className="text-sm sm:text-base font-bold text-emerald-900">
-              🎉 ได้เรทสุดคุ้ม +฿80/คู่แล้ว (ประหยัดรวม ฿{formatBaht(uploadedSummary.savings)})
+              🎉 ปลดล็อกเรทสุดคุ้ม +฿80/คู่แล้ว! (ประหยัดรวม ฿{formatBaht(uploadedSummary.savings)})
             </p>
             <p className="text-xs text-yimory-muted">
-              เพิ่มอีก 2 รูปเป็น {uploadedSummary.nextFrames} กรอบ เพียง ฿{formatBaht(uploadedSummary.nextPromoPrice)} — เพิ่มได้ไม่จำกัด
+              เพิ่มอีก 2 รูปเป็น {uploadedSummary.nextFrames} กรอบ เพียง ฿{formatBaht(uploadedSummary.nextPromoPrice)} — เพิ่มได้ไม่จำกัดเลยค่ะ
             </p>
           </div>
           <button
             type="button"
             disabled={Boolean(batchProgress) || expandingSlots}
-            onClick={handleTriggerMultiUpload}
-            className="btn-primary min-h-[50px] w-full rounded-2xl text-base font-bold"
+            onClick={() => handleTriggerMultiUpload(2)}
+            className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#B8563A] to-[#96422B] px-5 py-3 text-base font-bold text-white shadow-md transition hover:brightness-105 active:scale-[0.98]"
           >
             <Plus className="h-5 w-5" />
-            เพิ่มรูปอีก (+฿80/คู่)
+            เพิ่มรูปอีก (+฿80/คู่ • ประหยัดเพิ่มอีก ฿19)
           </button>
         </div>
       )}
