@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   ImagePlus,
   Loader2,
+  PencilLine,
   Trash2,
   X,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import {
   processImageForUpload,
   uploadBlobToPresignedUrl,
 } from '../lib/imageUtils';
+import { isCenterHeroSlot } from '../lib/slotLabels';
 import type { OrderUpload, ProductSlot } from '../types/domain';
 
 interface UploadModalProps {
@@ -24,6 +26,8 @@ interface UploadModalProps {
   token: string;
   slot: ProductSlot;
   currentUpload?: OrderUpload;
+  customLabel?: string;
+  allowEditLabel?: boolean;
   isDuplicate: boolean;
   readOnly: boolean;
   canSwap: boolean;
@@ -31,6 +35,7 @@ interface UploadModalProps {
   onUploaded: (upload: OrderUpload) => void;
   onDeleted: (slotId: string) => void;
   onStartSwap: (slotId: string) => void;
+  onChangeLabel?: (nextLabel: string) => void;
 }
 
 export function UploadModal({
@@ -38,6 +43,8 @@ export function UploadModal({
   token,
   slot,
   currentUpload,
+  customLabel,
+  allowEditLabel = false,
   isDuplicate,
   readOnly,
   canSwap,
@@ -45,6 +52,7 @@ export function UploadModal({
   onUploaded,
   onDeleted,
   onStartSwap,
+  onChangeLabel,
 }: UploadModalProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [busyStage, setBusyStage] = useState<string | null>(null);
@@ -148,7 +156,9 @@ export function UploadModal({
               ช่องที่ {String(slot.sort_order + 1).padStart(2, '0')}
               {slot.is_required ? ' • จำเป็น' : ' • ไม่บังคับ'}
             </p>
-            <h3 className="text-xl font-semibold text-yimory-ink">{slot.label_display}</h3>
+            <h3 className="text-xl font-semibold text-yimory-ink">
+              {customLabel?.trim() || slot.label_display}
+            </h3>
             {slot.guide_text && (
               <p className="mt-1 text-sm leading-relaxed text-yimory-muted">{slot.guide_text}</p>
             )}
@@ -163,6 +173,28 @@ export function UploadModal({
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {/* Editable Month / Caption Label per Slot (สำหรับกรอบ 12 เดือน — เปลี่ยนเช่น 2 months -> 14 months) */}
+        {allowEditLabel && !readOnly && !isCenterHeroSlot(slot) && onChangeLabel && (
+          <div className="mb-4 rounded-2xl border border-yimory-border bg-yimory-bg/75 p-3">
+            <label
+              htmlFor="modal-slot-label-input"
+              className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-yimory-brown"
+            >
+              <PencilLine className="h-3.5 w-3.5 text-yimory-coral" />
+              ข้อความป้ายใต้รูปช่องนี้ (แก้ไขได้ เช่น 14 months / 1 ขวบ 2 ด.)
+            </label>
+            <input
+              id="modal-slot-label-input"
+              type="text"
+              maxLength={24}
+              value={customLabel ?? ''}
+              onChange={(e) => onChangeLabel(e.target.value)}
+              placeholder={slot.label_display}
+              className="input-minimal bg-white py-2 text-sm"
+            />
+          </div>
+        )}
 
         {/* Preview รูปเดิม (ถ้ามี) */}
         {currentUpload?.thumb_url && (

@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowLeftRight, ImagePlus } from 'lucide-react';
 import { resolveClockLayerColors } from '../lib/clockPalettes';
 import { LOW_RES_THRESHOLD_PX } from '../lib/imageUtils';
+import { getResolvedSlotLabel } from '../lib/slotLabels';
 import type { OrderUpload, Product, ProductSlot } from '../types/domain';
 
 interface SlotGridProps {
@@ -178,14 +179,16 @@ export function SlotGrid({
                 swapSourceSlotId && swapSourceSlotId !== slot.id,
               );
 
+              const resolvedLabel = getResolvedSlotLabel(slot, fieldValues);
+
               return (
                 <div key={slot.id}>
-                  {/* ตัวเลขหน้าปัดด้านใน (01..12) */}
+                  {/* ตัวเลขหน้าปัดด้านใน (01..12 หรือข้อความที่ลูกค้าแก้ไข) */}
                   <span
                     style={{ left: `${numX}%`, top: `${numY}%` }}
                     className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 text-[10px] sm:text-xs font-medium tracking-wider text-yimory-muted"
                   >
-                    {slot.label_display}
+                    {resolvedLabel}
                   </span>
 
                   {/* ปุ่มวงกลมอัปโหลดรูปแต่ละชั่วโมง */}
@@ -193,7 +196,7 @@ export function SlotGrid({
                     type="button"
                     onClick={() => onSelectSlot(slot)}
                     style={{ left: `${photoX}%`, top: `${photoY}%` }}
-                    title={`ช่อง ${slot.label_display}`}
+                    title={`ช่อง ${resolvedLabel}`}
                     className={`group absolute flex h-[17.5%] w-[17.5%] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-full border-2 transition-all duration-200 ease-out hover:z-10 hover:scale-110 active:scale-95 focus:outline-none ${
                       isSwapSource
                         ? 'z-10 border-yimory-coral ring-4 ring-yimory-coral/35 bg-yimory-coral-soft'
@@ -392,7 +395,7 @@ export function SlotGrid({
                   </div>
                 ) : (
                   <div className="mt-1 w-full truncate text-[11px] font-medium tracking-tight text-yimory-ink/80 sm:text-xs">
-                    {slot.label_display}
+                    {getResolvedSlotLabel(slot, fieldValues)}
                   </div>
                 )}
               </button>

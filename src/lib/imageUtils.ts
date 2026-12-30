@@ -230,6 +230,18 @@ function buildOrderSummaryText(data: ExportUrlsResponse): string {
     lines.push(`หมายเหตุ (customer_note): ${order.customer_note}`);
   }
 
+  // ป้ายชื่อเดือน/ช่องที่ลูกค้าแก้ไขเอง (slot_label_*)
+  const customLabelEntries = Object.entries(order.field_values ?? {}).filter(
+    ([k, v]) => k.startsWith('slot_label_') && Boolean(v?.trim()),
+  );
+  if (customLabelEntries.length > 0) {
+    lines.push('', '--- CUSTOM SLOT LABELS (ชื่อเดือน/ป้ายที่ลูกค้าแก้ไข) ---');
+    for (const [k, v] of customLabelEntries) {
+      const slotKey = k.replace(/^slot_label_/, '');
+      lines.push(`${slotKey}: ${v.trim()}`);
+    }
+  }
+
   if (
     order.field_values?.shipping_name ||
     order.field_values?.shipping_phone ||
