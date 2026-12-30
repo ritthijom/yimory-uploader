@@ -200,7 +200,7 @@ export const ORDER_STATUS_META: Record<
   { label: string; badgeClass: string }
 > = {
   PENDING_UPLOAD: {
-    label: 'รอลูกค้าส่งรูป',
+    label: 'รอส่งรูปภาพ',
     badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
   },
   SUBMITTED: {

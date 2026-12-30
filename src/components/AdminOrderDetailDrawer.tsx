@@ -28,8 +28,12 @@ import {
   COURIER_OPTIONS,
   getTrackingUrl,
 } from '../lib/tracking';
+import {
+  getFrameImageStyle,
+  isCropModified,
+  resolveFrameTransform,
+} from '../lib/frameCrop';
 import { calculateFrame4x6Summary, isUnlimitedPairProduct } from '../lib/pairPricing';
-import { resolveSlotOrientation } from './UnlimitedPairGallery';
 import {
   ORDER_STATUS_META,
   type CustomerOrderPayload,
@@ -155,8 +159,13 @@ export function AdminOrderDetailDrawer({
       for (const slot of detail.slots) {
         const u = uploadsBySlotId.get(slot.id);
         if (!u) continue;
-        const orient = resolveSlotOrientation(slot.slot_key, order.field_values ?? {}, u);
-        lines.push(`- ${slot.label_display}: ${orient === 'landscape' ? 'แนวนอน (6×4)' : 'แนวตั้ง (4×6)'}`);
+        const t = resolveFrameTransform(slot.slot_key, order.field_values ?? {}, u);
+        const cropNote = isCropModified(t)
+          ? ` [ซูม ${Math.round(t.zoom * 100)}%, เลื่อน X:${t.panX} Y:${t.panY}]`
+          : '';
+        lines.push(
+          `- ${slot.label_display}: ${t.orientation === 'landscape' ? 'แนวนอน (6×4)' : 'แนวตั้ง (4×6)'}${cropNote}`,
+        );
       }
     }
 
@@ -600,12 +609,13 @@ export function AdminOrderDetailDrawer({
                           .filter((slot) => uploadsBySlotId.has(slot.id))
                           .map((slot) => {
                             const u = uploadsBySlotId.get(slot.id)!;
-                            const orient = resolveSlotOrientation(
+                            const transform = resolveFrameTransform(
                               slot.slot_key,
                               detail.order.field_values ?? {},
                               u,
                             );
-                            const isLandscape = orient === 'landscape';
+                            const isLandscape = transform.orientation === 'landscape';
+                            const edited = isCropModified(transform);
                             return (
                               <div
                                 key={slot.id}
@@ -621,7 +631,8 @@ export function AdminOrderDetailDrawer({
                                       <img
                                         src={u.thumb_url}
                                         alt={slot.label_display}
-                                        className="h-full w-full object-cover"
+                                        style={getFrameImageStyle(transform)}
+                                        className="h-full w-full"
                                       />
                                     )}
                                     <span className="absolute left-1.5 top-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-yimory-ink">
@@ -632,9 +643,16 @@ export function AdminOrderDetailDrawer({
                                     </span>
                                   </div>
                                 </div>
-                                <p className="mt-1.5 truncate text-[11px] font-medium text-yimory-ink">
-                                  {slot.label_display}
-                                </p>
+                                <div className="mt-1.5 flex items-center justify-between gap-1 text-[11px]">
+                                  <span className="truncate font-medium text-yimory-ink">
+                                    {slot.label_display}
+                                  </span>
+                                  {edited && (
+                                    <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-900">
+                                      ซูม {Math.round(transform.zoom * 100)}%
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             );
                           })}

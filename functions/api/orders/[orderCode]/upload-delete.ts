@@ -52,10 +52,29 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
     return errorResponse('ไม่สามารถลบข้อมูลรูปภาพได้', 500, 'DB_ERROR');
   }
 
-  await Promise.allSettled([
-    deleteR2Object(env, existing.original_key),
-    deleteR2Object(env, existing.thumb_key),
-  ]);
+  // Only delete R2 objects if no other slot in the same order shares them (supports "ใช้รูปซ้ำทั้ง 2 กรอบ")
+  const { data: remainingRefs } = await supabase
+    .from('order_uploads')
+    .select('original_key, thumb_key')
+    .eq('order_id', order.id);
+
+  const usedKeys = new Set<string>();
+  for (const row of remainingRefs ?? []) {
+    if (row.original_key) usedKeys.add(row.original_key);
+    if (row.thumb_key) usedKeys.add(row.thumb_key);
+  }
+
+  const keysToDelete: string[] = [];
+  if (existing.original_key && !usedKeys.has(existing.original_key)) {
+    keysToDelete.push(existing.original_key);
+  }
+  if (existing.thumb_key && !usedKeys.has(existing.thumb_key)) {
+    keysToDelete.push(existing.thumb_key);
+  }
+
+  if (keysToDelete.length > 0) {
+    await Promise.allSettled(keysToDelete.map((k) => deleteR2Object(env, k)));
+  }
 
   return jsonResponse({ deleted: true, slotId });
 };

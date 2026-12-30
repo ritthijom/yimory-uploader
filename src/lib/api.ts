@@ -144,6 +144,19 @@ export function deleteSlotUpload(
   );
 }
 
+export function duplicateOrderSlot(
+  orderCode: string,
+  token: string,
+  sourceSlotId: string,
+  targetSlotId: string,
+): Promise<{ upload: OrderUpload }> {
+  return requestJson(`/api/orders/${encodeURIComponent(orderCode)}/duplicate-slot`, {
+    method: 'POST',
+    headers: customerHeaders(token, true),
+    body: JSON.stringify({ sourceSlotId, targetSlotId }),
+  });
+}
+
 export function ensureOrderSlots(
   orderCode: string,
   token: string,

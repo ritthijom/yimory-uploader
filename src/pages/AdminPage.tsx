@@ -122,18 +122,33 @@ function buildCustomerInviteMessage(
   orderCode: string,
   fullUrl: string,
   customerName?: string | null,
+  options?: { productName?: string | null; frameCount?: number | null },
 ): string {
   const linkWithExternal = appendOpenExternalParam(fullUrl);
   const greeting = customerName?.trim()
-    ? `สวัสดีค่ะ คุณ ${customerName.trim()} 💛✨`
-    : 'สวัสดีค่ะ 💛✨';
+    ? `สวัสดีค่ะ คุณ ${customerName.trim()} 💛 ขอบคุณที่สั่งทำกรอบรูปกับ YIMORY นะคะ`
+    : 'สวัสดีค่ะ 💛 ขอบคุณที่สั่งทำกรอบรูปกับ YIMORY นะคะ';
+
+  if (options?.frameCount && options.frameCount >= 2) {
+    const productLine = `${options.productName || 'กรอบขาว 4×6 นิ้ว'} จำนวน ${options.frameCount} กรอบ · ออเดอร์ ${orderCode}`;
+    return [
+      greeting,
+      productLine,
+      `เตรียมรูปที่ชอบไว้ ${options.frameCount} รูป แล้วกดลิงก์ด้านล่างเพื่อส่งรูปและกรอกที่อยู่จัดส่งได้เลยค่ะ`,
+      '',
+      `👇 ${linkWithExternal}`,
+      '',
+      'หากติดขัดตรงไหน ทักหาแอดมินได้เลยนะคะ 🫶',
+    ].join('\n');
+  }
+
   return [
     greeting,
     `กดที่ลิงก์ด้านล่างเพื่อส่งรูปภาพและแจ้งรายละเอียดสำหรับกรอบรูปสั่งทำ (ออเดอร์ ${orderCode}) ได้เลยนะคะ 📸🖼️`,
     '',
-    linkWithExternal,
+    `👇 ${linkWithExternal}`,
     '',
-    'หากติดปัญหาตรงไหนทักแชทสอบถามแอดมินได้ตลอดเลยค่ะ 🫶',
+    'หากติดขัดตรงไหน ทักหาแอดมินได้เลยนะคะ 🫶',
   ].join('\n');
 }
 
@@ -208,6 +223,8 @@ export function AdminPage() {
   const [createdLink, setCreatedLink] = useState<{
     orderCode: string;
     customerName?: string | null;
+    productName?: string | null;
+    frameCount?: number | null;
     fullUrl: string;
   } | null>(null);
   const [copiedNewLink, setCopiedNewLink] = useState(false);
@@ -350,9 +367,14 @@ export function AdminPage() {
       const fullUrl = `${window.location.origin}${res.uploadPath}`;
       saveCachedLink(res.order.order_code, res.uploadPath);
       setCachedLinks((prev) => ({ ...prev, [res.order.order_code]: res.uploadPath }));
+      const createdFrameCount = isUnlimitedPairProduct(selectedCreateProduct)
+        ? Math.max(2, Math.ceil(newInitialFrameCount / 2) * 2)
+        : null;
       setCreatedLink({
         orderCode: res.order.order_code,
         customerName: res.order.customer_name,
+        productName: selectedCreateProduct?.name ?? null,
+        frameCount: createdFrameCount,
         fullUrl,
       });
       setNewOrderCode('');
@@ -376,6 +398,10 @@ export function AdminPage() {
       createdLink.orderCode,
       createdLink.fullUrl,
       createdLink.customerName,
+      {
+        productName: createdLink.productName,
+        frameCount: createdLink.frameCount,
+      },
     );
     try {
       await navigator.clipboard.writeText(message);
@@ -390,7 +416,12 @@ export function AdminPage() {
     const path = order.upload_link_path || cachedLinks[order.order_code];
     if (!path) return;
     const fullUrl = path.startsWith('http') ? path : `${window.location.origin}${path}`;
-    const message = buildCustomerInviteMessage(order.order_code, fullUrl, order.customer_name);
+    const is4x6 = isUnlimitedPairProduct(order.products);
+    const parsedFrames = parseInt(order.field_values?.initial_frame_count ?? '', 10);
+    const message = buildCustomerInviteMessage(order.order_code, fullUrl, order.customer_name, {
+      productName: order.products?.name ?? null,
+      frameCount: is4x6 ? (Number.isFinite(parsedFrames) && parsedFrames >= 2 ? parsedFrames : 2) : null,
+    });
     try {
       await navigator.clipboard.writeText(message);
       setCopiedRowCode(order.order_code);

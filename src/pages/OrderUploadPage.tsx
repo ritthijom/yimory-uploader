@@ -23,7 +23,7 @@ import { ScrollReveal } from '../components/ScrollReveal';
 import { SlotGrid } from '../components/SlotGrid';
 import { StatusBadge } from '../components/StatusBadge';
 import { MotionConfettiOverlay } from '../components/ui/motion-confetti';
-import { UnlimitedPairGallery } from '../components/UnlimitedPairGallery';
+import { UnlimitedPairWizard } from '../components/UnlimitedPairWizard';
 import { UploadModal } from '../components/UploadModal';
 import { YimoryLoader } from '../components/YimoryLoader';
 import { YimoryLogo } from '../components/YimoryLogo';
@@ -72,8 +72,6 @@ export function OrderUploadPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showIncompleteModal, setShowIncompleteModal] = useState(false);
-  const [showPairUpsellModal, setShowPairUpsellModal] = useState(false);
-  const [externalAddTrigger, setExternalAddTrigger] = useState(0);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedTracking, setCopiedTracking] = useState(false);
@@ -243,6 +241,12 @@ export function OrderUploadPage() {
     scheduleAutoSave(selectedVariant, next);
   };
 
+  const handleChangeFieldsBatch = (updates: Record<string, string>) => {
+    const next = { ...fieldValues, ...updates };
+    setFieldValues(next);
+    scheduleAutoSave(selectedVariant, next);
+  };
+
   const handleSelectSlot = async (slot: ProductSlot) => {
     if (swapSourceSlotId) {
       if (swapSourceSlotId === slot.id) {
@@ -279,7 +283,6 @@ export function OrderUploadPage() {
       const { order } = await submitCustomerOrder(orderCode, token, allowIncomplete);
       setPayload((prev) => (prev ? { ...prev, order } : prev));
       setShowIncompleteModal(false);
-      setShowPairUpsellModal(false);
       setShowSuccessModal(true);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'ไม่สามารถยืนยันส่งงานได้');
@@ -302,16 +305,6 @@ export function OrderUploadPage() {
       setSubmitError(`กรุณากรอกข้อมูลที่จำเป็นให้ครบก่อนส่งงาน: ${names}`);
       const firstKey = missingRequiredFields[0].field_key;
       document.getElementById(`field-${firstKey}`)?.focus();
-      return;
-    }
-
-    if (isUnlimitedPairs) {
-      // Gently prompt on odd counts (1, 3, 5...) or upsell milestones (2 or 4 frames)
-      if (pairSummary.isOdd || uploads.length === 2 || uploads.length === 4) {
-        setShowPairUpsellModal(true);
-        return;
-      }
-      void performSubmit(false);
       return;
     }
 
@@ -584,6 +577,54 @@ export function OrderUploadPage() {
           </div>
         )}
 
+        {isUnlimitedPairs ? (
+          <div className="mx-auto max-w-2xl relative">
+            {swapping && (
+              <div className="fixed inset-0 z-40 flex items-center justify-center bg-white/75 backdrop-blur-[1px]">
+                <YimoryLoader compact message="กำลังสลับตำแหน่งรูป..." />
+              </div>
+            )}
+            <UnlimitedPairWizard
+              orderCode={order.order_code}
+              token={token}
+              slots={slots}
+              uploads={uploads}
+              uploadsBySlotId={uploadsBySlotId}
+              duplicateHashes={duplicateHashes}
+              fieldValues={fieldValues}
+              readOnly={readOnly}
+              saveState={saveState}
+              swapSourceSlotId={swapSourceSlotId}
+              submitting={submitting}
+              submitError={submitError}
+              onRetrySave={() => void flushAutoSave()}
+              onSelectEmptySlot={(slot) => setActiveSlot(slot)}
+              onStartSwap={(slotId) => setSwapSourceSlotId(slotId)}
+              onSwapWithTarget={(slot) => void handleSelectSlot(slot)}
+              onChangeField={handleChangeField}
+              onChangeFieldsBatch={handleChangeFieldsBatch}
+              onSlotsExpanded={(nextSlots) => {
+                setPayload((prev) => (prev ? { ...prev, slots: nextSlots } : prev));
+              }}
+              onBatchUploaded={(newUploads) => {
+                setUploads((prev) => {
+                  const nextMap = new Map(prev.map((u) => [u.slot_id, u]));
+                  for (const u of newUploads) {
+                    nextMap.set(u.slot_id, u);
+                  }
+                  return Array.from(nextMap.values());
+                });
+              }}
+              onUploadDeleted={(slotId) => {
+                setUploads((prev) => prev.filter((u) => u.slot_id !== slotId));
+              }}
+              onConfirmSubmit={(allowIncomplete) => {
+                if (submitting || uploads.length === 0) return;
+                void performSubmit(allowIncomplete);
+              }}
+            />
+          </div>
+        ) : (
         <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
           {/* Left: Template Grid Preview */}
           <ScrollReveal delayMs={40} className="lg:col-span-7">
@@ -592,37 +633,31 @@ export function OrderUploadPage() {
               <div>
                 <h1 className="text-xl font-semibold text-yimory-ink">{product.name}</h1>
                 <p className="text-sm text-yimory-muted">
-                  {isUnlimitedPairs
-                    ? 'อัปโหลดรูปได้ไม่จำกัด • ยิ่งสั่งหลายคู่ ยิ่งประหยัด • ระบบบันทึกอัตโนมัติ'
-                    : 'แตะที่แต่ละช่องเพื่ออัปโหลดรูปภาพ • ระบบบันทึกอัตโนมัติทีละช่อง'}
+                  แตะที่แต่ละช่องเพื่ออัปโหลดรูปภาพ • ระบบบันทึกอัตโนมัติทีละช่อง
                 </p>
               </div>
-              {!isUnlimitedPairs && (
-                <div className="text-right text-sm font-semibold text-yimory-ink">
-                  อัปโหลดแล้ว{' '}
-                  <span className="text-yimory-coral">
-                    {uploadedRequiredCount}/{requiredSlots.length}
-                  </span>{' '}
-                  ช่อง
-                </div>
-              )}
+              <div className="text-right text-sm font-semibold text-yimory-ink">
+                อัปโหลดแล้ว{' '}
+                <span className="text-yimory-coral">
+                  {uploadedRequiredCount}/{requiredSlots.length}
+                </span>{' '}
+                ช่อง
+              </div>
             </div>
 
             {/* Progress bar (สำหรับสินค้ารูปแบบช่องคงที่) */}
-            {!isUnlimitedPairs && (
-              <div className="mb-4 h-2 w-full overflow-hidden rounded-full bg-yimory-sand">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-yimory-coral to-yimory-sun transition-all duration-300"
-                  style={{
-                    width: `${
-                      requiredSlots.length > 0
-                        ? Math.round((uploadedRequiredCount / requiredSlots.length) * 100)
-                        : 0
-                    }%`,
-                  }}
-                />
-              </div>
-            )}
+            <div className="mb-4 h-2 w-full overflow-hidden rounded-full bg-yimory-sand">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-yimory-coral to-yimory-sun transition-all duration-300"
+                style={{
+                  width: `${
+                    requiredSlots.length > 0
+                      ? Math.round((uploadedRequiredCount / requiredSlots.length) * 100)
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
 
             <div className="relative">
               {swapping && (
@@ -630,51 +665,17 @@ export function OrderUploadPage() {
                   <YimoryLoader compact message="กำลังสลับตำแหน่งรูป..." />
                 </div>
               )}
-              {isUnlimitedPairs ? (
-                <UnlimitedPairGallery
-                  orderCode={order.order_code}
-                  token={token}
-                  slots={slots}
-                  uploads={uploads}
-                  uploadsBySlotId={uploadsBySlotId}
-                  duplicateHashes={duplicateHashes}
-                  fieldValues={fieldValues}
-                  readOnly={readOnly}
-                  swapSourceSlotId={swapSourceSlotId}
-                  onSelectSlot={handleSelectSlot}
-                  onChangeOrientation={(slotKey, orientation) => {
-                    handleChangeField(`orient_${slotKey}`, orientation);
-                  }}
-                  onChangeFrameCount={(nextCount) => {
-                    handleChangeField('initial_frame_count', String(nextCount));
-                  }}
-                  onSlotsExpanded={(nextSlots) => {
-                    setPayload((prev) => (prev ? { ...prev, slots: nextSlots } : prev));
-                  }}
-                  onBatchUploaded={(newUploads) => {
-                    setUploads((prev) => {
-                      const nextMap = new Map(prev.map((u) => [u.slot_id, u]));
-                      for (const u of newUploads) {
-                        nextMap.set(u.slot_id, u);
-                      }
-                      return Array.from(nextMap.values());
-                    });
-                  }}
-                  externalAddTrigger={externalAddTrigger}
-                />
-              ) : (
-                <SlotGrid
-                  product={product}
-                  slots={slots}
-                  uploadsBySlotId={uploadsBySlotId}
-                  duplicateHashes={duplicateHashes}
-                  fieldValues={fieldValues}
-                  selectedVariant={selectedVariant}
-                  readOnly={readOnly}
-                  swapSourceSlotId={swapSourceSlotId}
-                  onSelectSlot={handleSelectSlot}
-                />
-              )}
+              <SlotGrid
+                product={product}
+                slots={slots}
+                uploadsBySlotId={uploadsBySlotId}
+                duplicateHashes={duplicateHashes}
+                fieldValues={fieldValues}
+                selectedVariant={selectedVariant}
+                readOnly={readOnly}
+                swapSourceSlotId={swapSourceSlotId}
+                onSelectSlot={handleSelectSlot}
+              />
             </div>
 
             {/* Soft warning summary (non-blocking) */}
@@ -794,28 +795,7 @@ export function OrderUploadPage() {
                   {uploads.length === 0 && (
                     <p>• กรุณาอัปโหลดรูปภาพอย่างน้อย 1 รูปก่อนยืนยันส่งงาน</p>
                   )}
-                  {isUnlimitedPairs && uploads.length > 0 && (
-                    <div className="rounded-xl border border-yimory-border bg-yimory-bg/80 px-3.5 py-2.5 text-xs sm:text-sm">
-                      <div className="flex items-center justify-between font-semibold text-yimory-ink">
-                        <span>
-                          สรุปจำนวน: {uploads.length} รูป ({pairSummary.billablePairs} คู่ /{' '}
-                          {pairSummary.billableFrames} กรอบ)
-                        </span>
-                        <span className="text-base font-bold text-yimory-coral tabular-nums">
-                          ฿{pairSummary.promoPrice.toLocaleString('th-TH')}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-[11px] text-yimory-muted">
-                        รวมพิมพ์รูปและใส่กรอบขาวแล้ว (ยังไม่รวมค่าจัดส่งเริ่มต้น ฿50)
-                        {pairSummary.savings > 0 && (
-                          <span className="ml-1.5 font-semibold text-emerald-700">
-                            • ประหยัด ฿{pairSummary.savings.toLocaleString('th-TH')}
-                          </span>
-                        )}
-                      </p>
-                    </div>
-                  )}
-                  {!isUnlimitedPairs && uploads.length > 0 && missingSlots.length > 0 && (
+                  {uploads.length > 0 && missingSlots.length > 0 && (
                     <p className="text-amber-800">
                       • อัปโหลดแล้ว {uploadedRequiredCount}/{requiredSlots.length} ช่อง (ยังขาดอีก{' '}
                       <strong>{missingSlots.length} ช่อง</strong> — สามารถกดส่งเท่าที่มีได้)
@@ -833,7 +813,7 @@ export function OrderUploadPage() {
 
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={submitting || uploads.length === 0}
                   onClick={handleSubmitButtonClick}
                   className="btn-primary w-full py-3.5 text-base"
                 >
@@ -845,18 +825,19 @@ export function OrderUploadPage() {
                   ) : (
                     <>
                       <Send className="h-5 w-5" />
-                      ยืนยันส่งรูปให้ทีม YIMORY
+                      ยืนยันส่งรูปภาพ
                     </>
                   )}
                 </button>
                 <p className="mt-2.5 text-center text-xs sm:text-sm text-yimory-muted">
-                  เมื่อกดยืนยันแล้ว ระบบจะล็อกข้อมูลเพื่อให้ทีมออกแบบเริ่มทำแบบให้ทันที
+                  หลังยืนยันแล้ว หากต้องการแก้ไข กรุณาทักแอดมินพร้อมเลขออเดอร์ค่ะ
                 </p>
               </div>
             )}
             </section>
           </ScrollReveal>
         </div>
+        )}
       </main>
 
       {/* Upload / Slot Action Modal */}
@@ -884,131 +865,6 @@ export function OrderUploadPage() {
           }}
           onStartSwap={(slotId) => setSwapSourceSlotId(slotId)}
         />
-      )}
-
-      {/* Pre-Submit Gentle Upsell / Odd-Count Confirmation Modal (4x6 Unlimited Pairs) */}
-      {showPairUpsellModal && isUnlimitedPairs && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-yimory-ink/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
-          onClick={submitting ? undefined : () => setShowPairUpsellModal(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-2xl animate-yimory-pop sm:rounded-3xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {pairSummary.isOdd ? (
-              <>
-                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-yimory-sun-soft text-amber-700">
-                  <Sparkles className="h-6 w-6" />
-                </div>
-                <h3 className="text-center text-lg font-bold text-yimory-brown">
-                  อีกแค่ 1 รูป ได้ครบ {pairSummary.billableFrames} กรอบพอดีเลยค่ะ!
-                </h3>
-                <p className="mt-2 text-center text-xs sm:text-sm leading-relaxed text-yimory-muted">
-                  ตอนนี้คุณอัปโหลดแล้ว <strong>{uploads.length} รูป</strong> แต่ราคาขายเป็นคู่ (
-                  {pairSummary.billableFrames} กรอบ ฿{pairSummary.promoPrice.toLocaleString('th-TH')})
-                  เพิ่มอีก 1 รูปจะได้กรอบครบคู่คุ้มกว่าโดยไม่เสียเงินเพิ่มค่ะ 🤍
-                </p>
-                <div className="mt-5 flex flex-col gap-2.5">
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => {
-                      setShowPairUpsellModal(false);
-                      setExternalAddTrigger((n) => n + 1);
-                    }}
-                    className="btn-primary w-full py-3 text-sm font-semibold"
-                  >
-                    + เพิ่มอีก 1 รูปให้ครบ {pairSummary.billableFrames} กรอบ
-                  </button>
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => void performSubmit(true)}
-                    className="btn-secondary w-full py-2.5 text-xs sm:text-sm"
-                  >
-                    {submitting ? 'กำลังส่งงาน...' : `ยืนยันส่ง ${uploads.length} รูปเท่าที่มี`}
-                  </button>
-                </div>
-              </>
-            ) : uploads.length === 2 ? (
-              <>
-                <div className="mb-2 flex justify-center">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-yimory-coral px-3 py-1 text-xs font-bold text-white">
-                    ⭐ แพ็กเกจยอดนิยม • เพิ่มเพียง ฿90
-                  </span>
-                </div>
-                <h3 className="text-center text-lg font-bold text-yimory-brown">
-                  เพิ่มอีก 1 คู่เป็น 4 กรอบไหมคะ?
-                </h3>
-                <p className="mt-2 text-center text-xs sm:text-sm leading-relaxed text-yimory-muted">
-                  จากตอนนี้ 2 กรอบ (฿99) เพิ่มอีก 2 รูปเป็น{' '}
-                  <strong className="text-yimory-coral">4 กรอบ เพียง ฿189</strong>{' '}
-                  (จากปกติ <span className="line-through">฿198</span> • ประหยัดทันที ฿9
-                  และประหยัดค่าส่งในกล่องเดียวด้วยค่ะ 🤍)
-                </p>
-                <div className="mt-5 flex flex-col gap-2.5">
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => {
-                      setShowPairUpsellModal(false);
-                      setExternalAddTrigger((n) => n + 1);
-                    }}
-                    className="btn-primary w-full py-3 text-sm font-semibold"
-                  >
-                    ✨ เพิ่มอีก 2 รูป (รับโปร 4 กรอบ ฿189)
-                  </button>
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => void performSubmit(false)}
-                    className="btn-secondary w-full py-2.5 text-xs sm:text-sm"
-                  >
-                    {submitting ? 'กำลังส่งงาน...' : 'ส่ง 2 กรอบ (฿99) เลย'}
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="mb-2 flex justify-center">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-xs font-bold text-white">
-                    🔥 โปรคู่ที่ 3 ลดแรงสุด เหลือ +฿80!
-                  </span>
-                </div>
-                <h3 className="text-center text-lg font-bold text-yimory-brown">
-                  เพิ่มอีก 1 คู่เป็น 6 กรอบ แค่ +฿80 เท่านั้น!
-                </h3>
-                <p className="mt-2 text-center text-xs sm:text-sm leading-relaxed text-yimory-muted">
-                  จาก 4 กรอบ (฿189) อัปเกรดเป็นแพ็กเกจครอบครัว{' '}
-                  <strong className="text-yimory-coral">6 กรอบ เพียง ฿269</strong>{' '}
-                  (ประหยัดรวม ฿28 • คู่เพิ่มตกกรอบละ 40.- เท่านั้นค่ะ 🌷)
-                </p>
-                <div className="mt-5 flex flex-col gap-2.5">
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => {
-                      setShowPairUpsellModal(false);
-                      setExternalAddTrigger((n) => n + 1);
-                    }}
-                    className="btn-primary w-full py-3 text-sm font-semibold"
-                  >
-                    🔥 เพิ่มอีก 2 รูป (รับโปร 6 กรอบ ฿269)
-                  </button>
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => void performSubmit(false)}
-                    className="btn-secondary w-full py-2.5 text-xs sm:text-sm"
-                  >
-                    {submitting ? 'กำลังส่งงาน...' : 'ส่ง 4 กรอบ (฿189) เลย'}
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
       )}
 
       {/* Incomplete Photos Warning Pop-up */}
@@ -1108,20 +964,21 @@ export function OrderUploadPage() {
               <AnimatedCheckmark size="md" />
             </div>
 
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3.5 py-1 text-sm font-semibold text-emerald-700">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-[#E8F3EC] px-3.5 py-1 text-sm font-semibold text-[#52866A]">
               <CheckCircle2 className="h-4 w-4" />
-              ส่งรูปเรียบร้อยแล้ว! 🎉
+              ส่งรูปเรียบร้อยแล้ว 💛
             </div>
 
             <h3 className="mt-3 text-lg font-semibold text-yimory-brown">
               {customerName
                 ? `ขอบคุณค่ะ คุณ ${customerName}`
-                : 'ขอบคุณที่ไว้วางใจ YIMORY ค่ะ'}
+                : 'ขอบคุณที่ให้ YIMORY ช่วยเก็บความทรงจำดี ๆ ของคุณนะคะ'}
             </h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-yimory-muted">
-              เราได้รับรูปภาพของออเดอร์{' '}
-              <strong className="text-yimory-ink">{order.order_code}</strong> เรียบร้อยแล้ว
-              สามารถกดปุ่มด้านล่างเพื่อแจ้งแอดมินและแชทต่อได้เลยค่ะ
+            <p className="mt-1.5 text-xs sm:text-sm leading-relaxed text-yimory-muted">
+              ออเดอร์ <strong className="text-yimory-ink">{order.order_code}</strong>
+              {isUnlimitedPairs ? ` · รับรูปครบทั้ง ${uploads.length} กรอบแล้ว` : ''}
+              <br />
+              ทีมงานจะตรวจสอบรูปภาพและติดต่อกลับทางแชทค่ะ
             </p>
 
             <div className="mt-4">
