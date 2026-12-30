@@ -29,6 +29,7 @@ import {
   getTrackingUrl,
 } from '../lib/tracking';
 import { calculateFrame4x6Summary, isUnlimitedPairProduct } from '../lib/pairPricing';
+import { resolveSlotOrientation } from './UnlimitedPairGallery';
 import {
   ORDER_STATUS_META,
   type CustomerOrderPayload,
@@ -151,6 +152,12 @@ export function AdminOrderDetailDrawer({
       lines.push(
         `จำนวนรูป: ${detail.uploads.length} รูป (${s.billablePairs} คู่ / ${s.billableFrames} กรอบ • ราคาโปร ฿${s.promoPrice.toLocaleString('th-TH')})`,
       );
+      for (const slot of detail.slots) {
+        const u = uploadsBySlotId.get(slot.id);
+        if (!u) continue;
+        const orient = resolveSlotOrientation(slot.slot_key, order.field_values ?? {}, u);
+        lines.push(`- ${slot.label_display}: ${orient === 'landscape' ? 'แนวนอน (6×4)' : 'แนวตั้ง (4×6)'}`);
+      }
     }
 
     for (const v of product.variants ?? []) {
@@ -593,26 +600,37 @@ export function AdminOrderDetailDrawer({
                           .filter((slot) => uploadsBySlotId.has(slot.id))
                           .map((slot) => {
                             const u = uploadsBySlotId.get(slot.id)!;
-                            const isLandscape = Boolean(u.width && u.height && u.width > u.height * 1.08);
+                            const orient = resolveSlotOrientation(
+                              slot.slot_key,
+                              detail.order.field_values ?? {},
+                              u,
+                            );
+                            const isLandscape = orient === 'landscape';
                             return (
                               <div
                                 key={slot.id}
-                                className="rounded-xl border border-yimory-border bg-white p-2 shadow-soft"
+                                className="flex flex-col justify-between rounded-xl border border-yimory-border bg-white p-2 shadow-soft"
                               >
-                                <div className="relative aspect-[2/3] overflow-hidden rounded-lg bg-yimory-bg">
-                                  {u.thumb_url && (
-                                    <img
-                                      src={u.thumb_url}
-                                      alt={slot.label_display}
-                                      className="h-full w-full object-cover"
-                                    />
-                                  )}
-                                  <span className="absolute left-1.5 top-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-yimory-ink">
-                                    #{slot.sort_order + 1}
-                                  </span>
-                                  <span className="absolute bottom-1.5 left-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] text-white">
-                                    {isLandscape ? 'แนวนอน' : 'แนวตั้ง'}
-                                  </span>
+                                <div className="flex flex-1 items-center justify-center py-1">
+                                  <div
+                                    className={`relative w-full overflow-hidden rounded-lg bg-yimory-bg ${
+                                      isLandscape ? 'aspect-[3/2]' : 'aspect-[2/3]'
+                                    }`}
+                                  >
+                                    {u.thumb_url && (
+                                      <img
+                                        src={u.thumb_url}
+                                        alt={slot.label_display}
+                                        className="h-full w-full object-cover"
+                                      />
+                                    )}
+                                    <span className="absolute left-1.5 top-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-yimory-ink">
+                                      #{slot.sort_order + 1}
+                                    </span>
+                                    <span className="absolute bottom-1.5 left-1.5 rounded-full bg-black/60 px-1.5 py-0.5 text-[10px] text-white">
+                                      {isLandscape ? 'แนวนอน 6×4' : 'แนวตั้ง 4×6'}
+                                    </span>
+                                  </div>
                                 </div>
                                 <p className="mt-1.5 truncate text-[11px] font-medium text-yimory-ink">
                                   {slot.label_display}

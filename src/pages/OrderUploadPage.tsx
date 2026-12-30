@@ -638,9 +638,13 @@ export function OrderUploadPage() {
                   uploads={uploads}
                   uploadsBySlotId={uploadsBySlotId}
                   duplicateHashes={duplicateHashes}
+                  fieldValues={fieldValues}
                   readOnly={readOnly}
                   swapSourceSlotId={swapSourceSlotId}
                   onSelectSlot={handleSelectSlot}
+                  onChangeOrientation={(slotKey, orientation) => {
+                    handleChangeField(`orient_${slotKey}`, orientation);
+                  }}
                   onSlotsExpanded={(nextSlots) => {
                     setPayload((prev) => (prev ? { ...prev, slots: nextSlots } : prev));
                   }}
