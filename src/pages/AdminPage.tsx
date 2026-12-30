@@ -39,6 +39,7 @@ import {
   patchAdminOrder,
 } from '../lib/api';
 import { exportOrderAsZip } from '../lib/imageUtils';
+import { calculateFrame4x6Summary, isUnlimitedPairProduct } from '../lib/pairPricing';
 import { getSupabaseClient } from '../lib/supabaseClient';
 import {
   ORDER_CHANNEL_OPTIONS,
@@ -140,6 +141,7 @@ const PRODUCT_SKU_PREVIEW_MAP: Record<string, string> = {
   'frame-12m': '12FYF',
   'frame-clock-12m': '12CLF',
   'frame-pet-1slot': '01PTF',
+  'frame-4x6-pair': '46WF',
 };
 
 function buildPreviewOrderCodePrefix(
@@ -858,7 +860,11 @@ export function AdminPage() {
                                 : 'bg-yimory-sand text-yimory-ink'
                             }`}
                           >
-                            รูป {order.upload_count}/{order.total_slots}
+                            {isUnlimitedPairProduct(order.products)
+                              ? order.upload_count > 0
+                                ? `${order.upload_count} รูป (฿${calculateFrame4x6Summary(order.upload_count).promoPrice.toLocaleString('th-TH')})`
+                                : 'รอส่งรูป (ไม่จำกัด)'
+                              : `รูป ${order.upload_count}/${order.total_slots}`}
                           </span>
                         </div>
                       </div>
@@ -1088,7 +1094,11 @@ export function AdminPage() {
                                 : 'bg-yimory-sand text-yimory-ink'
                             }`}
                           >
-                            {order.upload_count}/{order.total_slots}
+                            {isUnlimitedPairProduct(order.products)
+                              ? order.upload_count > 0
+                                ? `${order.upload_count} รูป (฿${calculateFrame4x6Summary(order.upload_count).promoPrice.toLocaleString('th-TH')})`
+                                : '0 รูป (ไม่จำกัด)'
+                              : `${order.upload_count}/${order.total_slots}`}
                           </span>
                         </td>
                         <td className="px-4 py-4 align-top">

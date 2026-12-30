@@ -27,6 +27,7 @@ const PRODUCT_SKU_MAP: Record<string, string> = {
   'frame-12m': '12FYF',
   'frame-clock-12m': '12CLF',
   'frame-pet-1slot': '01PTF',
+  'frame-4x6-pair': '46WF',
 };
 
 function getProductSkuCode(slug: string, customSkuCode?: string): string {
@@ -155,12 +156,19 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const formatted = (orders ?? []).map((row) => {
     const uploadsArr = Array.isArray(row.order_uploads) ? row.order_uploads : [];
     const counts = productSlotTotals.get(row.product_id) ?? { total: 0, required: 0 };
+    const prod = (Array.isArray(row.products) ? row.products[0] : row.products) as
+      | { layout_type?: string; slug?: string }
+      | null;
+    const isUnlimited =
+      prod?.layout_type === 'unlimited_pairs' || prod?.slug === 'frame-4x6-pair';
     const { order_uploads: _u, ...rest } = row;
     return {
       ...rest,
       upload_count: uploadsArr.length,
-      total_slots: counts.total,
-      required_slots: counts.required,
+      total_slots: isUnlimited
+        ? Math.max(2, Math.ceil(uploadsArr.length / 2) * 2)
+        : counts.total,
+      required_slots: isUnlimited ? 2 : counts.required,
     };
   });
 

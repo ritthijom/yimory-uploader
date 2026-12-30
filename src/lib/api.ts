@@ -8,6 +8,7 @@ import type {
   OrderStatus,
   OrderUpload,
   Product,
+  ProductSlot,
 } from '../types/domain';
 
 export class ApiError extends Error {
@@ -141,6 +142,18 @@ export function deleteSlotUpload(
       headers: customerHeaders(token),
     },
   );
+}
+
+export function ensureOrderSlots(
+  orderCode: string,
+  token: string,
+  targetCount: number,
+): Promise<{ slots: ProductSlot[] }> {
+  return requestJson(`/api/orders/${encodeURIComponent(orderCode)}/ensure-slots`, {
+    method: 'POST',
+    headers: customerHeaders(token, true),
+    body: JSON.stringify({ targetCount }),
+  });
 }
 
 export function submitCustomerOrder(

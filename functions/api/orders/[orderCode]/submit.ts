@@ -24,7 +24,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const body = (await parseJsonBody<SubmitOrderBody>(request)) ?? {};
   const allowIncomplete = Boolean(body.allowIncomplete);
 
-  const [slotsRes, fieldsRes, uploadsRes] = await Promise.all([
+  const [productRes, slotsRes, fieldsRes, uploadsRes] = await Promise.all([
+    supabase
+      .from('products')
+      .select('slug, layout_type')
+      .eq('id', order.product_id)
+      .maybeSingle(),
     supabase
       .from('product_slots')
       .select('id, slot_key, label_display, is_required')
@@ -38,7 +43,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     supabase.from('order_uploads').select('slot_id').eq('order_id', order.id),
   ]);
 
-  if (slotsRes.error || fieldsRes.error || uploadsRes.error) {
+  if (productRes.error || slotsRes.error || fieldsRes.error || uploadsRes.error) {
     return errorResponse('ไม่สามารถตรวจสอบความครบถ้วนของออเดอร์ได้', 500, 'DB_ERROR');
   }
 
@@ -52,9 +57,19 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     );
   }
 
-  const missingSlots = (slotsRes.data ?? [])
-    .filter((s) => s.is_required && !uploadedSlotIds.has(s.id))
-    .map((s) => ({ id: s.id, slot_key: s.slot_key, label_display: s.label_display }));
+  const isUnlimitedPairs =
+    productRes.data?.layout_type === 'unlimited_pairs' ||
+    productRes.data?.slug === 'frame-4x6-pair';
+
+  const missingSlots = isUnlimitedPairs
+    ? uploadedSlotIds.size >= 2
+      ? []
+      : (slotsRes.data ?? [])
+          .filter((s) => s.is_required && !uploadedSlotIds.has(s.id))
+          .map((s) => ({ id: s.id, slot_key: s.slot_key, label_display: s.label_display }))
+    : (slotsRes.data ?? [])
+        .filter((s) => s.is_required && !uploadedSlotIds.has(s.id))
+        .map((s) => ({ id: s.id, slot_key: s.slot_key, label_display: s.label_display }));
 
   const fieldValues = order.field_values ?? {};
   const missingFields = (fieldsRes.data ?? [])

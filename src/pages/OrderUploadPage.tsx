@@ -23,6 +23,7 @@ import { ScrollReveal } from '../components/ScrollReveal';
 import { SlotGrid } from '../components/SlotGrid';
 import { StatusBadge } from '../components/StatusBadge';
 import { MotionConfettiOverlay } from '../components/ui/motion-confetti';
+import { UnlimitedPairGallery } from '../components/UnlimitedPairGallery';
 import { UploadModal } from '../components/UploadModal';
 import { YimoryLoader } from '../components/YimoryLoader';
 import { YimoryLogo } from '../components/YimoryLogo';
@@ -33,6 +34,7 @@ import {
   swapOrderSlots,
 } from '../lib/api';
 import { LOW_RES_THRESHOLD_PX } from '../lib/imageUtils';
+import { calculateFrame4x6Summary, isUnlimitedPairProduct } from '../lib/pairPricing';
 import { getCourierOption, getTrackingUrl } from '../lib/tracking';
 import type {
   CustomerOrderPayload,
@@ -70,6 +72,8 @@ export function OrderUploadPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showIncompleteModal, setShowIncompleteModal] = useState(false);
+  const [showPairUpsellModal, setShowPairUpsellModal] = useState(false);
+  const [externalAddTrigger, setExternalAddTrigger] = useState(0);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedTracking, setCopiedTracking] = useState(false);
@@ -192,6 +196,11 @@ export function OrderUploadPage() {
   }, [uploads]);
 
   const readOnly = payload ? payload.order.status !== 'PENDING_UPLOAD' : true;
+  const isUnlimitedPairs = isUnlimitedPairProduct(payload?.product);
+  const pairSummary = useMemo(
+    () => calculateFrame4x6Summary(uploads.length),
+    [uploads.length],
+  );
 
   const requiredSlots = useMemo(
     () => (payload?.slots ?? []).filter((s) => s.is_required),
@@ -199,8 +208,13 @@ export function OrderUploadPage() {
   );
 
   const missingSlots = useMemo(
-    () => requiredSlots.filter((s) => !uploadsBySlotId.has(s.id)),
-    [requiredSlots, uploadsBySlotId],
+    () =>
+      isUnlimitedPairs
+        ? uploads.length >= 2
+          ? []
+          : requiredSlots.filter((s) => !uploadsBySlotId.has(s.id))
+        : requiredSlots.filter((s) => !uploadsBySlotId.has(s.id)),
+    [isUnlimitedPairs, uploads.length, requiredSlots, uploadsBySlotId],
   );
 
   const uploadedRequiredCount = requiredSlots.length - missingSlots.length;
@@ -265,6 +279,7 @@ export function OrderUploadPage() {
       const { order } = await submitCustomerOrder(orderCode, token, allowIncomplete);
       setPayload((prev) => (prev ? { ...prev, order } : prev));
       setShowIncompleteModal(false);
+      setShowPairUpsellModal(false);
       setShowSuccessModal(true);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'ไม่สามารถยืนยันส่งงานได้');
@@ -290,6 +305,16 @@ export function OrderUploadPage() {
       return;
     }
 
+    if (isUnlimitedPairs) {
+      // Gently prompt on odd counts (1, 3, 5...) or upsell milestones (2 or 4 frames)
+      if (pairSummary.isOdd || uploads.length === 2 || uploads.length === 4) {
+        setShowPairUpsellModal(true);
+        return;
+      }
+      void performSubmit(false);
+      return;
+    }
+
     if (missingSlots.length > 0) {
       setShowIncompleteModal(true);
       return;
@@ -303,7 +328,10 @@ export function OrderUploadPage() {
     const customerLabel = payload.order.customer_name
       ? ` (คุณ ${payload.order.customer_name})`
       : '';
-    const text = `ส่งรูปเรียบร้อยแล้วค่ะ${customerLabel} รหัสออเดอร์: ${payload.order.order_code}`;
+    const pairDetail = isUnlimitedPairs
+      ? ` • ${uploads.length} รูป (${pairSummary.billablePairs} คู่ / ${pairSummary.billableFrames} กรอบ ฿${pairSummary.promoPrice.toLocaleString('th-TH')})`
+      : '';
+    const text = `ส่งรูปเรียบร้อยแล้วค่ะ${customerLabel} รหัสออเดอร์: ${payload.order.order_code}${pairDetail}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedCode(true);
@@ -564,31 +592,37 @@ export function OrderUploadPage() {
               <div>
                 <h1 className="text-xl font-semibold text-yimory-ink">{product.name}</h1>
                 <p className="text-sm text-yimory-muted">
-                  แตะที่แต่ละช่องเพื่ออัปโหลดรูปภาพ • ระบบบันทึกอัตโนมัติทีละช่อง
+                  {isUnlimitedPairs
+                    ? 'อัปโหลดรูปได้ไม่จำกัด • ยิ่งสั่งหลายคู่ ยิ่งประหยัด • ระบบบันทึกอัตโนมัติ'
+                    : 'แตะที่แต่ละช่องเพื่ออัปโหลดรูปภาพ • ระบบบันทึกอัตโนมัติทีละช่อง'}
                 </p>
               </div>
-              <div className="text-right text-sm font-semibold text-yimory-ink">
-                อัปโหลดแล้ว{' '}
-                <span className="text-yimory-coral">
-                  {uploadedRequiredCount}/{requiredSlots.length}
-                </span>{' '}
-                ช่อง
-              </div>
+              {!isUnlimitedPairs && (
+                <div className="text-right text-sm font-semibold text-yimory-ink">
+                  อัปโหลดแล้ว{' '}
+                  <span className="text-yimory-coral">
+                    {uploadedRequiredCount}/{requiredSlots.length}
+                  </span>{' '}
+                  ช่อง
+                </div>
+              )}
             </div>
 
-            {/* Progress bar */}
-            <div className="mb-4 h-2 w-full overflow-hidden rounded-full bg-yimory-sand">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-yimory-coral to-yimory-sun transition-all duration-300"
-                style={{
-                  width: `${
-                    requiredSlots.length > 0
-                      ? Math.round((uploadedRequiredCount / requiredSlots.length) * 100)
-                      : 0
-                  }%`,
-                }}
-              />
-            </div>
+            {/* Progress bar (สำหรับสินค้ารูปแบบช่องคงที่) */}
+            {!isUnlimitedPairs && (
+              <div className="mb-4 h-2 w-full overflow-hidden rounded-full bg-yimory-sand">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-yimory-coral to-yimory-sun transition-all duration-300"
+                  style={{
+                    width: `${
+                      requiredSlots.length > 0
+                        ? Math.round((uploadedRequiredCount / requiredSlots.length) * 100)
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+            )}
 
             <div className="relative">
               {swapping && (
@@ -596,17 +630,44 @@ export function OrderUploadPage() {
                   <YimoryLoader compact message="กำลังสลับตำแหน่งรูป..." />
                 </div>
               )}
-              <SlotGrid
-                product={product}
-                slots={slots}
-                uploadsBySlotId={uploadsBySlotId}
-                duplicateHashes={duplicateHashes}
-                fieldValues={fieldValues}
-                selectedVariant={selectedVariant}
-                readOnly={readOnly}
-                swapSourceSlotId={swapSourceSlotId}
-                onSelectSlot={handleSelectSlot}
-              />
+              {isUnlimitedPairs ? (
+                <UnlimitedPairGallery
+                  orderCode={order.order_code}
+                  token={token}
+                  slots={slots}
+                  uploads={uploads}
+                  uploadsBySlotId={uploadsBySlotId}
+                  duplicateHashes={duplicateHashes}
+                  readOnly={readOnly}
+                  swapSourceSlotId={swapSourceSlotId}
+                  onSelectSlot={handleSelectSlot}
+                  onSlotsExpanded={(nextSlots) => {
+                    setPayload((prev) => (prev ? { ...prev, slots: nextSlots } : prev));
+                  }}
+                  onBatchUploaded={(newUploads) => {
+                    setUploads((prev) => {
+                      const nextMap = new Map(prev.map((u) => [u.slot_id, u]));
+                      for (const u of newUploads) {
+                        nextMap.set(u.slot_id, u);
+                      }
+                      return Array.from(nextMap.values());
+                    });
+                  }}
+                  externalAddTrigger={externalAddTrigger}
+                />
+              ) : (
+                <SlotGrid
+                  product={product}
+                  slots={slots}
+                  uploadsBySlotId={uploadsBySlotId}
+                  duplicateHashes={duplicateHashes}
+                  fieldValues={fieldValues}
+                  selectedVariant={selectedVariant}
+                  readOnly={readOnly}
+                  swapSourceSlotId={swapSourceSlotId}
+                  onSelectSlot={handleSelectSlot}
+                />
+              )}
             </div>
 
             {/* Soft warning summary (non-blocking) */}
@@ -726,7 +787,28 @@ export function OrderUploadPage() {
                   {uploads.length === 0 && (
                     <p>• กรุณาอัปโหลดรูปภาพอย่างน้อย 1 รูปก่อนยืนยันส่งงาน</p>
                   )}
-                  {uploads.length > 0 && missingSlots.length > 0 && (
+                  {isUnlimitedPairs && uploads.length > 0 && (
+                    <div className="rounded-xl border border-yimory-border bg-yimory-bg/80 px-3.5 py-2.5 text-xs sm:text-sm">
+                      <div className="flex items-center justify-between font-semibold text-yimory-ink">
+                        <span>
+                          สรุปจำนวน: {uploads.length} รูป ({pairSummary.billablePairs} คู่ /{' '}
+                          {pairSummary.billableFrames} กรอบ)
+                        </span>
+                        <span className="text-base font-bold text-yimory-coral tabular-nums">
+                          ฿{pairSummary.promoPrice.toLocaleString('th-TH')}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-yimory-muted">
+                        รวมพิมพ์รูปและใส่กรอบขาวแล้ว (ยังไม่รวมค่าจัดส่งเริ่มต้น ฿50)
+                        {pairSummary.savings > 0 && (
+                          <span className="ml-1.5 font-semibold text-emerald-700">
+                            • ประหยัด ฿{pairSummary.savings.toLocaleString('th-TH')}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                  )}
+                  {!isUnlimitedPairs && uploads.length > 0 && missingSlots.length > 0 && (
                     <p className="text-amber-800">
                       • อัปโหลดแล้ว {uploadedRequiredCount}/{requiredSlots.length} ช่อง (ยังขาดอีก{' '}
                       <strong>{missingSlots.length} ช่อง</strong> — สามารถกดส่งเท่าที่มีได้)
@@ -795,6 +877,131 @@ export function OrderUploadPage() {
           }}
           onStartSwap={(slotId) => setSwapSourceSlotId(slotId)}
         />
+      )}
+
+      {/* Pre-Submit Gentle Upsell / Odd-Count Confirmation Modal (4x6 Unlimited Pairs) */}
+      {showPairUpsellModal && isUnlimitedPairs && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-yimory-ink/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+          onClick={submitting ? undefined : () => setShowPairUpsellModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-2xl animate-yimory-pop sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {pairSummary.isOdd ? (
+              <>
+                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-yimory-sun-soft text-amber-700">
+                  <Sparkles className="h-6 w-6" />
+                </div>
+                <h3 className="text-center text-lg font-bold text-yimory-brown">
+                  อีกแค่ 1 รูป ได้ครบ {pairSummary.billableFrames} กรอบพอดีเลยค่ะ!
+                </h3>
+                <p className="mt-2 text-center text-xs sm:text-sm leading-relaxed text-yimory-muted">
+                  ตอนนี้คุณอัปโหลดแล้ว <strong>{uploads.length} รูป</strong> แต่ราคาขายเป็นคู่ (
+                  {pairSummary.billableFrames} กรอบ ฿{pairSummary.promoPrice.toLocaleString('th-TH')})
+                  เพิ่มอีก 1 รูปจะได้กรอบครบคู่คุ้มกว่าโดยไม่เสียเงินเพิ่มค่ะ 🤍
+                </p>
+                <div className="mt-5 flex flex-col gap-2.5">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      setShowPairUpsellModal(false);
+                      setExternalAddTrigger((n) => n + 1);
+                    }}
+                    className="btn-primary w-full py-3 text-sm font-semibold"
+                  >
+                    + เพิ่มอีก 1 รูปให้ครบ {pairSummary.billableFrames} กรอบ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void performSubmit(true)}
+                    className="btn-secondary w-full py-2.5 text-xs sm:text-sm"
+                  >
+                    {submitting ? 'กำลังส่งงาน...' : `ยืนยันส่ง ${uploads.length} รูปเท่าที่มี`}
+                  </button>
+                </div>
+              </>
+            ) : uploads.length === 2 ? (
+              <>
+                <div className="mb-2 flex justify-center">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-yimory-coral px-3 py-1 text-xs font-bold text-white">
+                    ⭐ แพ็กเกจยอดนิยม • เพิ่มเพียง ฿90
+                  </span>
+                </div>
+                <h3 className="text-center text-lg font-bold text-yimory-brown">
+                  เพิ่มอีก 1 คู่เป็น 4 กรอบไหมคะ?
+                </h3>
+                <p className="mt-2 text-center text-xs sm:text-sm leading-relaxed text-yimory-muted">
+                  จากตอนนี้ 2 กรอบ (฿99) เพิ่มอีก 2 รูปเป็น{' '}
+                  <strong className="text-yimory-coral">4 กรอบ เพียง ฿189</strong>{' '}
+                  (จากปกติ <span className="line-through">฿198</span> • ประหยัดทันที ฿9
+                  และประหยัดค่าส่งในกล่องเดียวด้วยค่ะ 🤍)
+                </p>
+                <div className="mt-5 flex flex-col gap-2.5">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      setShowPairUpsellModal(false);
+                      setExternalAddTrigger((n) => n + 1);
+                    }}
+                    className="btn-primary w-full py-3 text-sm font-semibold"
+                  >
+                    ✨ เพิ่มอีก 2 รูป (รับโปร 4 กรอบ ฿189)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void performSubmit(false)}
+                    className="btn-secondary w-full py-2.5 text-xs sm:text-sm"
+                  >
+                    {submitting ? 'กำลังส่งงาน...' : 'ส่ง 2 กรอบ (฿99) เลย'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="mb-2 flex justify-center">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-xs font-bold text-white">
+                    🔥 โปรคู่ที่ 3 ลดแรงสุด เหลือ +฿80!
+                  </span>
+                </div>
+                <h3 className="text-center text-lg font-bold text-yimory-brown">
+                  เพิ่มอีก 1 คู่เป็น 6 กรอบ แค่ +฿80 เท่านั้น!
+                </h3>
+                <p className="mt-2 text-center text-xs sm:text-sm leading-relaxed text-yimory-muted">
+                  จาก 4 กรอบ (฿189) อัปเกรดเป็นแพ็กเกจครอบครัว{' '}
+                  <strong className="text-yimory-coral">6 กรอบ เพียง ฿269</strong>{' '}
+                  (ประหยัดรวม ฿28 • คู่เพิ่มตกกรอบละ 40.- เท่านั้นค่ะ 🌷)
+                </p>
+                <div className="mt-5 flex flex-col gap-2.5">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      setShowPairUpsellModal(false);
+                      setExternalAddTrigger((n) => n + 1);
+                    }}
+                    className="btn-primary w-full py-3 text-sm font-semibold"
+                  >
+                    🔥 เพิ่มอีก 2 รูป (รับโปร 6 กรอบ ฿269)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void performSubmit(false)}
+                    className="btn-secondary w-full py-2.5 text-xs sm:text-sm"
+                  >
+                    {submitting ? 'กำลังส่งงาน...' : 'ส่ง 4 กรอบ (฿189) เลย'}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Incomplete Photos Warning Pop-up */}

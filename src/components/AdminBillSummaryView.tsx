@@ -29,6 +29,7 @@ import {
   type BillPaymentMethod,
   type BillSettings,
 } from '../lib/bill';
+import { isUnlimitedPairProduct } from '../lib/pairPricing';
 import { sanitizePromptPayDigits } from '../lib/promptpay';
 import type { Product } from '../types/domain';
 import { PromptPayQrCard } from './PromptPayQrCard';
@@ -277,16 +278,24 @@ export function AdminBillSummaryView({
                 แตะเพิ่มสินค้าด่วน:
               </p>
               <div className="flex flex-wrap gap-1.5">
-                {products.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => handleAddItem(p.name, 450)}
-                    className="rounded-full border border-yimory-border bg-yimory-bg px-3 py-1.5 text-xs font-medium text-yimory-ink transition hover:border-yimory-coral hover:bg-yimory-coral-soft active:scale-95"
-                  >
-                    + {p.name}
-                  </button>
-                ))}
+                {products.map((p) => {
+                  const is4x6 = isUnlimitedPairProduct(p);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() =>
+                        handleAddItem(
+                          is4x6 ? 'กรอบขาว 4×6 (2 กรอบ)' : p.name,
+                          is4x6 ? 99 : 450,
+                        )
+                      }
+                      className="rounded-full border border-yimory-border bg-yimory-bg px-3 py-1.5 text-xs font-medium text-yimory-ink transition hover:border-yimory-coral hover:bg-yimory-coral-soft active:scale-95"
+                    >
+                      + {p.name}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}

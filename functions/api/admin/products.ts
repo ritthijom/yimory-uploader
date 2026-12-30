@@ -1,4 +1,5 @@
 import { authenticateAdminRequest } from '../../_lib/auth';
+import { ensureFrame4x6Product, FRAME_4X6_SLUG } from '../../_lib/ensureFrame4x6';
 import type { Env } from '../../_lib/env';
 import { errorResponse, jsonResponse, parseJsonBody } from '../../_lib/http';
 
@@ -6,7 +7,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const auth = await authenticateAdminRequest(request, env);
   if (!auth.ok) return auth.response;
 
-  const { data: products, error } = await auth.supabase
+  let { data: products, error } = await auth.supabase
     .from('products')
     .select('id, slug, name, is_active, layout_type, layout_config, variants')
     .eq('is_active', true)
@@ -14,6 +15,23 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   if (error) {
     return errorResponse('ไม่สามารถโหลดรายการสินค้าได้', 500, 'DB_ERROR');
+  }
+
+  // Auto-seed new unlimited 4x6 white frame product if not yet in Supabase
+  if (!(products ?? []).some((p) => p.slug === FRAME_4X6_SLUG)) {
+    try {
+      await ensureFrame4x6Product(auth.supabase);
+      const refreshed = await auth.supabase
+        .from('products')
+        .select('id, slug, name, is_active, layout_type, layout_config, variants')
+        .eq('is_active', true)
+        .order('created_at', { ascending: true });
+      if (!refreshed.error && refreshed.data) {
+        products = refreshed.data;
+      }
+    } catch {
+      // non-fatal: still return existing products
+    }
   }
 
   return jsonResponse({ products: products ?? [] });

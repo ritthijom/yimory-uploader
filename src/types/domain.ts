@@ -57,7 +57,14 @@ export interface Product {
   slug: string;
   name: string;
   is_active: boolean;
-  layout_type: 'grid_ring' | 'clock_ring' | 'single_canvas' | 'calendar' | 'grid' | string;
+  layout_type:
+    | 'grid_ring'
+    | 'clock_ring'
+    | 'single_canvas'
+    | 'unlimited_pairs'
+    | 'calendar'
+    | 'grid'
+    | string;
   layout_config: ProductLayoutConfig;
   variants: ProductVariantDef[];
   created_at: string;

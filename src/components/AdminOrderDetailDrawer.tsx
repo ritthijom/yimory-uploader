@@ -28,6 +28,7 @@ import {
   COURIER_OPTIONS,
   getTrackingUrl,
 } from '../lib/tracking';
+import { calculateFrame4x6Summary, isUnlimitedPairProduct } from '../lib/pairPricing';
 import {
   ORDER_STATUS_META,
   type CustomerOrderPayload,
@@ -144,6 +145,13 @@ export function AdminOrderDetailDrawer({
     const lines: string[] = [
       `Order: ${order.order_code} (${product.name})`,
     ];
+
+    if (isUnlimitedPairProduct(product)) {
+      const s = calculateFrame4x6Summary(detail.uploads.length);
+      lines.push(
+        `จำนวนรูป: ${detail.uploads.length} รูป (${s.billablePairs} คู่ / ${s.billableFrames} กรอบ • ราคาโปร ฿${s.promoPrice.toLocaleString('th-TH')})`,
+      );
+    }
 
     for (const v of product.variants ?? []) {
       const val = order.selected_variant?.[v.key];
@@ -399,7 +407,9 @@ export function AdminOrderDetailDrawer({
                     </select>
                   </div>
                   <p className="text-[11px] text-yimory-muted">
-                    อัปโหลดแล้ว {detail.uploads.length}/{detail.slots.length} ช่อง
+                    {isUnlimitedPairProduct(detail.product)
+                      ? `อัปโหลดแล้ว ${detail.uploads.length} รูป (${calculateFrame4x6Summary(detail.uploads.length).billablePairs} คู่ • ฿${calculateFrame4x6Summary(detail.uploads.length).promoPrice.toLocaleString('th-TH')})`
+                      : `อัปโหลดแล้ว ${detail.uploads.length}/${detail.slots.length} ช่อง`}
                     {detail.order.submitted_at
                       ? ` • ส่งงานเมื่อ ${new Date(detail.order.submitted_at).toLocaleString('th-TH')}`
                       : ''}
@@ -553,19 +563,79 @@ export function AdminOrderDetailDrawer({
               {/* Template Visual Preview */}
               <div>
                 <h3 className="mb-2.5 text-xs font-medium uppercase tracking-wider text-yimory-muted">
-                  พรีวิวผังรูปและข้อความบนกรอบ
+                  {isUnlimitedPairProduct(detail.product)
+                    ? `พรีวิวรูปกรอบขาว 4×6 นิ้ว (${detail.uploads.length} รูป)`
+                    : 'พรีวิวผังรูปและข้อความบนกรอบ'}
                 </h3>
-                <SlotGrid
-                  product={detail.product}
-                  slots={detail.slots}
-                  uploadsBySlotId={uploadsBySlotId}
-                  duplicateHashes={duplicateHashes}
-                  fieldValues={detail.order.field_values ?? {}}
-                  selectedVariant={detail.order.selected_variant ?? {}}
-                  readOnly
-                  swapSourceSlotId={null}
-                  onSelectSlot={() => {}}
-                />
+                {isUnlimitedPairProduct(detail.product) ? (
+                  <div className="space-y-3">
+                    {detail.uploads.length > 0 && (() => {
+                      const s = calculateFrame4x6Summary(detail.uploads.length);
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-950">
+                          <span className="font-semibold">
+                            จำนวน {detail.uploads.length} รูป ({s.billablePairs} คู่ / {s.billableFrames} กรอบ)
+                          </span>
+                          <span className="font-bold text-emerald-800 tabular-nums">
+                            ยอดสินค้าโปร ฿{s.promoPrice.toLocaleString('th-TH')}
+                            {s.savings > 0 ? ` (ประหยัด ฿${s.savings.toLocaleString('th-TH')})` : ''}
+                          </span>
+                        </div>
+                      );
+                    })()}
+                    {detail.uploads.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-yimory-border bg-white p-6 text-center text-xs text-yimory-muted">
+                        ลูกค้ายังไม่ได้อัปโหลดรูปภาพ
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                        {detail.slots
+                          .filter((slot) => uploadsBySlotId.has(slot.id))
+                          .map((slot) => {
+                            const u = uploadsBySlotId.get(slot.id)!;
+                            const isLandscape = Boolean(u.width && u.height && u.width > u.height * 1.08);
+                            return (
+                              <div
+                                key={slot.id}
+                                className="rounded-xl border border-yimory-border bg-white p-2 shadow-soft"
+                              >
+                                <div className="relative aspect-[2/3] overflow-hidden rounded-lg bg-yimory-bg">
+                                  {u.thumb_url && (
+                                    <img
+                                      src={u.thumb_url}
+                                      alt={slot.label_display}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  )}
+                                  <span className="absolute left-1.5 top-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-yimory-ink">
+                                    #{slot.sort_order + 1}
+                                  </span>
+                                  <span className="absolute bottom-1.5 left-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] text-white">
+                                    {isLandscape ? 'แนวนอน' : 'แนวตั้ง'}
+                                  </span>
+                                </div>
+                                <p className="mt-1.5 truncate text-[11px] font-medium text-yimory-ink">
+                                  {slot.label_display}
+                                </p>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <SlotGrid
+                    product={detail.product}
+                    slots={detail.slots}
+                    uploadsBySlotId={uploadsBySlotId}
+                    duplicateHashes={duplicateHashes}
+                    fieldValues={detail.order.field_values ?? {}}
+                    selectedVariant={detail.order.selected_variant ?? {}}
+                    readOnly
+                    swapSourceSlotId={null}
+                    onSelectSlot={() => {}}
+                  />
+                )}
               </div>
 
               {/* Variants & Custom Fields */}
