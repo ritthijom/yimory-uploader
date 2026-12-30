@@ -238,6 +238,7 @@ export function createAdminOrder(
     externalRef?: string;
     customerName?: string;
     selectedVariant?: Record<string, string>;
+    initialFrameCount?: number;
     customerNote?: string;
   },
 ): Promise<{ order: Order; uploadToken: string; uploadPath: string }> {

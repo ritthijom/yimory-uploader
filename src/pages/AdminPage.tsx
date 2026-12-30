@@ -202,6 +202,7 @@ export function AdminPage() {
   const [newCustomerName, setNewCustomerName] = useState('');
   const [newExternalRef, setNewExternalRef] = useState('');
   const [newCustomerNote, setNewCustomerNote] = useState('');
+  const [newInitialFrameCount, setNewInitialFrameCount] = useState<number>(2);
   const [preselectVariants, setPreselectVariants] = useState(false);
   const [newSelectedVariant, setNewSelectedVariant] = useState<Record<string, string>>({});
   const [createdLink, setCreatedLink] = useState<{
@@ -340,6 +341,9 @@ export function AdminPage() {
         customerName: newCustomerName.trim() || undefined,
         externalRef: newExternalRef.trim() || undefined,
         selectedVariant: selectedVariantPayload,
+        initialFrameCount: isUnlimitedPairProduct(selectedCreateProduct)
+          ? Math.max(2, Math.ceil(newInitialFrameCount / 2) * 2)
+          : undefined,
         customerNote: newCustomerNote.trim() || undefined,
       });
 
@@ -356,6 +360,7 @@ export function AdminPage() {
       setNewCustomerName('');
       setNewExternalRef('');
       setNewCustomerNote('');
+      setNewInitialFrameCount(2);
       setPreselectVariants(false);
       await loadDashboardData();
     } catch (err) {
@@ -1424,6 +1429,69 @@ export function AdminPage() {
                   className="input-minimal"
                 />
               </div>
+
+              {/* Initial Frame Count Picker (เฉพาะสินค้ากรอบขาว 4×6 นิ้ว — แอดมินเลือกจำนวนตั้งต้นให้ลูกค้า และลูกค้าแก้เองทีหลังได้) */}
+              {isUnlimitedPairProduct(selectedCreateProduct) && (
+                <div className="rounded-2xl border border-yimory-coral/35 bg-yimory-coral-soft/40 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-yimory-ink">
+                        จำนวนกรอบตั้งต้นที่ลูกค้าสั่ง
+                      </p>
+                      <p className="text-xs text-yimory-muted">
+                        เปิดหน้ามาจะได้จำนวนช่องนี้ทันที (ลูกค้าสามารถกดเพิ่ม/ลดเองได้ภายหลัง)
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-bold text-yimory-coral shadow-sm tabular-nums">
+                      ฿{calculateFrame4x6Summary(newInitialFrameCount).promoPrice.toLocaleString('th-TH')}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {[2, 4, 6, 8, 10, 12, 20].map((cnt) => {
+                      const active = newInitialFrameCount === cnt;
+                      const price = calculateFrame4x6Summary(cnt).promoPrice;
+                      return (
+                        <button
+                          key={cnt}
+                          type="button"
+                          onClick={() => setNewInitialFrameCount(cnt)}
+                          className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                            active
+                              ? 'border-yimory-coral bg-yimory-coral text-white shadow-sm'
+                              : 'border-yimory-border bg-white text-yimory-ink hover:border-yimory-coral/60'
+                          }`}
+                        >
+                          {cnt} กรอบ (฿{price.toLocaleString('th-TH')})
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-medium text-yimory-muted">
+                      หรือระบุจำนวนกรอบเอง (เป็นคู่):
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      value={newInitialFrameCount === 0 ? '' : String(newInitialFrameCount)}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/\D/g, '');
+                        setNewInitialFrameCount(digits ? parseInt(digits, 10) : 0);
+                      }}
+                      onBlur={() => {
+                        setNewInitialFrameCount((cur) =>
+                          Math.min(500, Math.max(2, Math.ceil((cur || 2) / 2) * 2)),
+                        );
+                      }}
+                      className="input-minimal w-24 bg-white py-1.5 text-center text-sm font-semibold tabular-nums"
+                    />
+                    <span className="text-xs text-yimory-muted">กรอบ</span>
+                  </div>
+                </div>
+              )}
 
               {/* Optional: Admin pre-selects frame options agreed in chat */}
               {selectedCreateProduct && (selectedCreateProduct.variants ?? []).length > 0 && (

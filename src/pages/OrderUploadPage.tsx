@@ -645,6 +645,9 @@ export function OrderUploadPage() {
                   onChangeOrientation={(slotKey, orientation) => {
                     handleChangeField(`orient_${slotKey}`, orientation);
                   }}
+                  onChangeFrameCount={(nextCount) => {
+                    handleChangeField('initial_frame_count', String(nextCount));
+                  }}
                   onSlotsExpanded={(nextSlots) => {
                     setPayload((prev) => (prev ? { ...prev, slots: nextSlots } : prev));
                   }}

@@ -4,6 +4,11 @@ import {
   sanitizeOrderForCustomer,
   sha256Hex,
 } from '../../_lib/auth';
+import {
+  ensureDynamicSlotsUpTo,
+  FRAME_4X6_LAYOUT_TYPE,
+  FRAME_4X6_SLUG,
+} from '../../_lib/ensureFrame4x6';
 import type { Env } from '../../_lib/env';
 import { errorResponse, jsonResponse, parseJsonBody } from '../../_lib/http';
 
@@ -186,6 +191,7 @@ interface CreateOrderBody {
   externalRef?: string;
   customerName?: string;
   selectedVariant?: Record<string, string>;
+  initialFrameCount?: number;
   customerNote?: string;
 }
 
@@ -206,7 +212,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const [productRes, fieldsRes] = await Promise.all([
     auth.supabase
       .from('products')
-      .select('id, slug, name, layout_config, variants')
+      .select('id, slug, name, layout_type, layout_config, variants')
       .eq('id', body.productId)
       .maybeSingle(),
     auth.supabase
@@ -234,6 +240,16 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (f.default_value) {
       defaultFieldValues[f.field_key] = f.default_value;
     }
+  }
+
+  const isUnlimited4x6 =
+    productRes.data.layout_type === FRAME_4X6_LAYOUT_TYPE ||
+    productRes.data.slug === FRAME_4X6_SLUG;
+
+  if (isUnlimited4x6 && typeof body.initialFrameCount === 'number' && Number.isFinite(body.initialFrameCount)) {
+    const cleanFrames = Math.min(500, Math.max(2, Math.ceil(body.initialFrameCount / 2) * 2));
+    defaultFieldValues.initial_frame_count = String(cleanFrames);
+    await ensureDynamicSlotsUpTo(auth.supabase, productRes.data.id, cleanFrames);
   }
 
   const mergedVariant = {
