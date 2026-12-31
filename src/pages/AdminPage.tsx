@@ -29,6 +29,7 @@ import { AdminWatermarkToolModal } from '../components/AdminWatermarkToolModal';
 import { AnimatedCheckmark } from '../components/AnimatedCheckmark';
 import { ScrollReveal } from '../components/ScrollReveal';
 import { StatusBadge } from '../components/StatusBadge';
+import { WarmSelect } from '../components/WarmSelect';
 import { YimoryLoader } from '../components/YimoryLoader';
 import { YimoryLogo } from '../components/YimoryLogo';
 import {
@@ -736,18 +737,19 @@ export function AdminPage() {
               />
             </div>
 
-            <select
+            <WarmSelect
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="input-minimal w-auto"
-            >
-              <option value="ALL">ทุกสถานะ</option>
-              {ALL_STATUSES.map((st) => (
-                <option key={st} value={st}>
-                  {ORDER_STATUS_META[st].label}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setStatusFilter(val)}
+              title="กรองตามสถานะออเดอร์"
+              className="w-40 sm:w-44"
+              options={[
+                { value: 'ALL', label: 'ทุกสถานะ' },
+                ...ALL_STATUSES.map((st) => ({
+                  value: st,
+                  label: ORDER_STATUS_META[st].label,
+                })),
+              ]}
+            />
 
             <button
               type="button"
@@ -987,23 +989,22 @@ export function AdminPage() {
                           </div>
 
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            <select
+                            <WarmSelect
                               disabled={updatingStatusCode === order.order_code}
                               value={order.status}
-                              onChange={(e) =>
+                              title={`เปลี่ยนสถานะ ${order.order_code}`}
+                              compact
+                              onChange={(val) =>
                                 void handleStatusChange(
                                   order.order_code,
-                                  e.target.value as OrderStatus,
+                                  val as OrderStatus,
                                 )
                               }
-                              className="input-minimal bg-white py-2.5 text-sm"
-                            >
-                              {ALL_STATUSES.map((st) => (
-                                <option key={st} value={st}>
-                                  {ORDER_STATUS_META[st].label}
-                                </option>
-                              ))}
-                            </select>
+                              options={ALL_STATUSES.map((st) => ({
+                                value: st,
+                                label: ORDER_STATUS_META[st].label,
+                              }))}
+                            />
                             <button
                               type="button"
                               disabled={order.upload_count === 0 || Boolean(exportingCode)}
@@ -1151,23 +1152,23 @@ export function AdminPage() {
                             ) : (
                               <StatusBadge status={order.status} />
                             )}
-                            <select
+                            <WarmSelect
                               disabled={updatingStatusCode === order.order_code}
                               value={order.status}
-                              onChange={(e) =>
+                              title={`เปลี่ยนสถานะ ${order.order_code}`}
+                              compact
+                              className="w-40"
+                              onChange={(val) =>
                                 void handleStatusChange(
                                   order.order_code,
-                                  e.target.value as OrderStatus,
+                                  val as OrderStatus,
                                 )
                               }
-                              className="rounded-lg border border-yimory-border bg-white px-2.5 py-1.5 text-sm text-yimory-ink focus:border-yimory-coral focus:outline-none"
-                            >
-                              {ALL_STATUSES.map((st) => (
-                                <option key={st} value={st}>
-                                  {ORDER_STATUS_META[st].label}
-                                </option>
-                              ))}
-                            </select>
+                              options={ALL_STATUSES.map((st) => ({
+                                value: st,
+                                label: ORDER_STATUS_META[st].label,
+                              }))}
+                            />
                           </div>
                         </td>
                         <td className="px-4 py-4 text-right align-top">
@@ -1396,18 +1397,17 @@ export function AdminPage() {
                     + เพิ่มสินค้า / แก้ราคา
                   </button>
                 </div>
-                <select
-                  required
+                <WarmSelect
                   value={newProductId}
-                  onChange={(e) => setNewProductId(e.target.value)}
-                  className="input-minimal"
-                >
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} — ฿{resolveProductBasePrice(p).toLocaleString('th-TH')}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setNewProductId(val)}
+                  title="เลือกสินค้าสำหรับเปิดออเดอร์"
+                  placeholder="เลือกสินค้า..."
+                  options={products.map((p) => ({
+                    value: p.id,
+                    label: p.name,
+                    badge: `฿${resolveProductBasePrice(p).toLocaleString('th-TH')}`,
+                  }))}
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1415,17 +1415,15 @@ export function AdminPage() {
                   <label className="mb-1.5 block text-sm font-medium text-yimory-ink">
                     ช่องทางสั่งซื้อ
                   </label>
-                  <select
+                  <WarmSelect
                     value={newChannel}
-                    onChange={(e) => setNewChannel(e.target.value as OrderChannel)}
-                    className="input-minimal"
-                  >
-                    {ORDER_CHANNEL_OPTIONS.map((ch) => (
-                      <option key={ch.value} value={ch.value}>
-                        {ch.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setNewChannel(val as OrderChannel)}
+                    title="เลือกช่องทางสั่งซื้อ"
+                    options={ORDER_CHANNEL_OPTIONS.map((ch) => ({
+                      value: ch.value,
+                      label: ch.label,
+                    }))}
+                  />
                 </div>
                 <div>
                   <label className="mb-1.5 block text-sm font-medium text-yimory-ink">

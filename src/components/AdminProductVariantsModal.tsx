@@ -23,6 +23,7 @@ import {
   resolveProductPairPricing,
 } from '../lib/pairPricing';
 import type { PairPricingConfig, Product, ProductVariantDef } from '../types/domain';
+import { WarmSelect } from './WarmSelect';
 
 interface AdminProductVariantsModalProps {
   jwt: string;
@@ -735,18 +736,20 @@ export function AdminProductVariantsModal({
                     </span>
                   )}
                 </div>
-                <select
+                <WarmSelect
                   value={selectedProduct?.id ?? ''}
-                  onChange={(e) => setSelectedProductId(e.target.value)}
-                  className="input-minimal text-base sm:text-sm"
-                >
-                  {allProducts.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.is_active === false ? '[ซ่อนอยู่] ' : ''}
-                      {p.name} — ฿{resolveProductBasePrice(p).toLocaleString('th-TH')}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setSelectedProductId(val)}
+                  title="เลือกสินค้าที่ต้องการแก้ไข"
+                  placeholder="เลือกสินค้า..."
+                  options={allProducts.map((p) => ({
+                    value: p.id,
+                    label: `${p.is_active === false ? '[ซ่อนอยู่] ' : ''}${p.name}`,
+                    badge: `฿${resolveProductBasePrice(p).toLocaleString('th-TH')}`,
+                    sublabel: p.layout_config?.skuCode
+                      ? `SKU: ${p.layout_config.skuCode}`
+                      : undefined,
+                  }))}
+                />
               </div>
 
               {selectedProduct && (
