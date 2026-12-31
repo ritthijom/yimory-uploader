@@ -726,13 +726,13 @@ export function UnlimitedPairWizard({
               </div>
             </div>
 
-            {/* Primary CTA: เลือกรูปจากเครื่อง (56px high contrast #B65336) */}
+            {/* Primary CTA: เลือกรูปจากเครื่อง (Distinct Botanical Emerald Green #1E7E52 so it stands out immediately) */}
             <div className="space-y-2">
               <button
                 type="button"
                 disabled={Boolean(batchProgress) || expandingSlots}
                 onClick={() => handleTriggerPicker(Math.max(1, remainingEmptyCount || 2))}
-                className="flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-2xl bg-[#B65336] px-5 py-3.5 text-base sm:text-lg font-bold text-white shadow-[0_8px_22px_rgba(182,83,54,0.3)] transition-all duration-200 hover:bg-[#9D442B] active:scale-[0.98] disabled:opacity-60"
+                className="flex min-h-[58px] w-full items-center justify-center gap-2.5 rounded-2xl bg-[#1E7E52] px-5 py-3.5 text-base sm:text-lg font-bold text-white shadow-[0_8px_22px_rgba(30,126,82,0.34)] ring-2 ring-[#1E7E52]/15 transition-all duration-200 hover:bg-[#176441] active:scale-[0.98] disabled:opacity-60"
               >
                 {batchProgress ? (
                   <>
@@ -1014,7 +1014,7 @@ export function UnlimitedPairWizard({
                   type="button"
                   disabled={Boolean(batchProgress)}
                   onClick={() => handleTriggerPicker(1)}
-                  className="flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#B65336] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#9D442B] active:scale-[0.98]"
+                  className="flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#1E7E52] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#176441] active:scale-[0.98]"
                 >
                   <Plus className="h-4 w-4" />
                   เลือกรูปที่ {emptyInVisible[0].sort_order + 1} เพิ่ม

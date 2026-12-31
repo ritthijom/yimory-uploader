@@ -286,7 +286,7 @@ export function UploadModal({
               type="button"
               disabled={Boolean(busyStage) || deleting}
               onClick={() => inputRef.current?.click()}
-              className="btn-primary w-full py-3.5 text-base"
+              className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[#1E7E52] px-6 py-3.5 text-base font-bold text-white shadow-[0_8px_20px_rgba(30,126,82,0.3)] transition-all duration-200 hover:bg-[#176441] active:scale-[0.98] disabled:opacity-50"
             >
               <ImagePlus className="h-5 w-5" />
               {currentUpload ? 'เปลี่ยนรูปใหม่' : 'เลือกรูปจากเครื่อง'}

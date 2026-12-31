@@ -860,7 +860,15 @@ export function AdminPage() {
                           <p className="mt-0.5 truncate text-base font-medium text-yimory-brown">
                             {order.customer_name || 'ไม่ระบุชื่อลูกค้า'}
                           </p>
-                          <p className="mt-1 inline-flex items-center gap-1 text-xs text-yimory-muted">
+                          {order.products?.name && (
+                            <div className="mt-1">
+                              <span className="inline-flex max-w-full items-center gap-1 rounded-lg border border-yimory-coral/25 bg-yimory-coral-soft/60 px-2.5 py-0.5 text-xs font-semibold text-yimory-brown">
+                                <span className="shrink-0" aria-hidden="true">🖼️</span>
+                                <span className="truncate">{order.products.name}</span>
+                              </span>
+                            </div>
+                          )}
+                          <p className="mt-1.5 inline-flex items-center gap-1 text-xs text-yimory-muted">
                             <Calendar className="h-3.5 w-3.5" />
                             เปิดงาน: {formatThaiDate(order.created_at)}
                             {order.submitted_at

@@ -317,37 +317,52 @@ export function AdminBillSummaryView({
             </div>
           )}
 
-          {/* รายการสินค้า */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-yimory-ink">รายการสินค้า</span>
+          {/* รายการสินค้า — กล่องไฮไลต์เด่นชัด มองเห็นทันทีไม่ต้องกวาดสายตา */}
+          <div className="space-y-3 rounded-2xl border-2 border-yimory-coral/45 bg-gradient-to-br from-[#FFF6F1] via-white to-[#FDF2EC] p-3.5 sm:p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-yimory-coral/20 pb-2.5">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-yimory-coral text-xs font-bold text-white shadow-sm">
+                  {items.length}
+                </span>
+                <span className="text-sm sm:text-base font-bold text-yimory-ink">
+                  รายการสินค้าในบิล
+                </span>
+                <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-bold text-yimory-coral ring-1 ring-yimory-coral/25 tabular-nums">
+                  รวม ฿{formatBaht(totals.subtotal)}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => handleAddItem('', 450)}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-yimory-coral-soft px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-yimory-coral transition hover:bg-yimory-coral hover:text-white active:scale-95"
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-yimory-coral px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition hover:bg-yimory-coral-hover active:scale-95"
               >
                 <Plus className="h-3.5 w-3.5" />
                 เพิ่มรายการ
               </button>
             </div>
 
-            {items.map((item) => (
+            {items.map((item, idx) => (
               <div
                 key={item.id}
-                className="grid grid-cols-12 items-center gap-2 rounded-2xl border border-yimory-border bg-yimory-bg/65 p-2.5"
+                className="grid grid-cols-12 items-center gap-2 rounded-2xl border border-yimory-coral/25 bg-white p-3 shadow-xs"
               >
                 <div className="col-span-12 sm:col-span-6">
-                  <input
-                    type="text"
-                    value={item.name}
-                    onChange={(e) => handleUpdateItem(item.id, { name: e.target.value })}
-                    placeholder="ชื่อสินค้า เช่น กรอบ12 เดือน"
-                    className="input-minimal bg-white py-2.5 text-sm"
-                  />
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-yimory-coral-soft text-[11px] font-bold text-yimory-coral">
+                      {idx + 1}
+                    </span>
+                    <input
+                      type="text"
+                      value={item.name}
+                      onChange={(e) => handleUpdateItem(item.id, { name: e.target.value })}
+                      placeholder="ชื่อสินค้า เช่น กรอบ12 เดือน"
+                      className="input-minimal bg-yimory-bg/50 py-2.5 text-sm font-semibold text-yimory-ink focus:bg-white"
+                    />
+                  </div>
                 </div>
                 <div className="col-span-4 sm:col-span-2">
                   <div className="relative">
-                    <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-yimory-muted">
+                    <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-yimory-muted">
                       x
                     </span>
                     <input
@@ -363,13 +378,13 @@ export function AdminBillSummaryView({
                       }}
                       placeholder="1"
                       aria-label="จำนวน"
-                      className="input-minimal bg-white py-2.5 pl-6 pr-2 text-center text-sm tabular-nums"
+                      className="input-minimal bg-yimory-bg/50 py-2.5 pl-6 pr-2 text-center text-sm font-bold text-yimory-ink tabular-nums focus:bg-white"
                     />
                   </div>
                 </div>
                 <div className="col-span-6 sm:col-span-3">
                   <div className="relative">
-                    <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-yimory-muted">
+                    <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-yimory-coral">
                       ฿
                     </span>
                     <input
@@ -384,7 +399,7 @@ export function AdminBillSummaryView({
                       }
                       placeholder="0"
                       aria-label="ราคาต่อชิ้น (บาท)"
-                      className="input-minimal bg-white py-2.5 pl-6 pr-2.5 text-right text-sm font-medium tabular-nums"
+                      className="input-minimal border-yimory-coral/35 bg-[#FFF9F6] py-2.5 pl-6 pr-2.5 text-right text-sm font-bold text-yimory-coral tabular-nums focus:bg-white"
                     />
                   </div>
                 </div>
