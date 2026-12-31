@@ -29,7 +29,7 @@ import {
   type BillPaymentMethod,
   type BillSettings,
 } from '../lib/bill';
-import { isUnlimitedPairProduct } from '../lib/pairPricing';
+import { isUnlimitedPairProduct, resolveProductBasePrice } from '../lib/pairPricing';
 import { sanitizePromptPayDigits } from '../lib/promptpay';
 import type { Product } from '../types/domain';
 import { PromptPayQrCard } from './PromptPayQrCard';
@@ -37,6 +37,7 @@ import { PromptPayQrCard } from './PromptPayQrCard';
 interface AdminBillSummaryViewProps {
   products: Product[];
   onCreateOrderFromBill?: (prefill: { note: string; productName?: string }) => void;
+  onOpenProductManager?: () => void;
 }
 
 function parseNumericInput(raw: string): number {
@@ -61,6 +62,7 @@ function formatShortTime(iso: string): string {
 export function AdminBillSummaryView({
   products,
   onCreateOrderFromBill,
+  onOpenProductManager,
 }: AdminBillSummaryViewProps) {
   const [settings, setSettings] = useState<BillSettings>(() => loadBillSettings());
   const [history, setHistory] = useState<BillHistoryEntry[]>(() => loadBillHistory());
@@ -271,28 +273,43 @@ export function AdminBillSummaryView({
             </button>
           </div>
 
-          {/* Quick Add Product Chips */}
+          {/* Quick Add Product Chips (pulling live prices from Admin Product Manager) */}
           {products.length > 0 && (
             <div>
-              <p className="mb-2 text-xs font-medium text-yimory-muted">
-                แตะเพิ่มสินค้าด่วน:
-              </p>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-yimory-muted">
+                  แตะเพิ่มสินค้าด่วน:
+                </p>
+                {onOpenProductManager && (
+                  <button
+                    type="button"
+                    onClick={onOpenProductManager}
+                    className="text-xs font-semibold text-yimory-coral hover:underline"
+                  >
+                    + เพิ่มสินค้า / แก้ราคา
+                  </button>
+                )}
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {products.map((p) => {
                   const is4x6 = isUnlimitedPairProduct(p);
+                  const basePrice = resolveProductBasePrice(p);
                   return (
                     <button
                       key={p.id}
                       type="button"
                       onClick={() =>
                         handleAddItem(
-                          is4x6 ? 'กรอบขาว 4×6 (2 กรอบ)' : p.name,
-                          is4x6 ? 99 : 450,
+                          is4x6 ? `${p.name} (1 คู่ / 2 กรอบ)` : p.name,
+                          basePrice,
                         )
                       }
                       className="rounded-full border border-yimory-border bg-yimory-bg px-3 py-1.5 text-xs font-medium text-yimory-ink transition hover:border-yimory-coral hover:bg-yimory-coral-soft active:scale-95"
                     >
-                      + {p.name}
+                      + {p.name}{' '}
+                      <span className="font-semibold text-yimory-coral tabular-nums">
+                        ({formatBaht(basePrice)}.-)
+                      </span>
                     </button>
                   );
                 })}

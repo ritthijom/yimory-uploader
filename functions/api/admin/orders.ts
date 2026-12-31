@@ -122,7 +122,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       shipped_at,
       created_at,
       updated_at,
-      products ( id, slug, name, layout_type ),
+      products ( id, slug, name, layout_type, layout_config ),
       order_uploads ( id )
     `,
     )

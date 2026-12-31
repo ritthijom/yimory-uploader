@@ -7,6 +7,7 @@ import type {
   OrderProof,
   OrderStatus,
   OrderUpload,
+  PairPricingConfig,
   Product,
   ProductSlot,
 } from '../types/domain';
@@ -207,10 +208,52 @@ function adminHeaders(jwt: string, hasBody = false): Record<string, string> {
   };
 }
 
-export function fetchAdminProducts(jwt: string): Promise<{ products: Product[] }> {
-  return requestJson('/api/admin/products', {
+export function fetchAdminProducts(
+  jwt: string,
+  options?: { includeInactive?: boolean },
+): Promise<{ products: Product[] }> {
+  const qs = options?.includeInactive ? '?includeInactive=1' : '';
+  return requestJson(`/api/admin/products${qs}`, {
     method: 'GET',
     headers: adminHeaders(jwt),
+  });
+}
+
+export function createAdminProduct(
+  jwt: string,
+  payload: {
+    name: string;
+    basePrice: number;
+    skuCode?: string;
+    layoutType: 'single_canvas' | 'grid' | 'unlimited_pairs' | 'grid_ring' | 'clock_ring';
+    slotCount?: number;
+    pairPricing?: PairPricingConfig;
+    variants?: Product['variants'];
+  },
+): Promise<{ product: Product }> {
+  return requestJson('/api/admin/products', {
+    method: 'POST',
+    headers: adminHeaders(jwt, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateAdminProduct(
+  jwt: string,
+  payload: {
+    productId: string;
+    name?: string;
+    basePrice?: number;
+    skuCode?: string;
+    isActive?: boolean;
+    pairPricing?: PairPricingConfig;
+    variants?: Product['variants'];
+  },
+): Promise<{ product: Product }> {
+  return requestJson('/api/admin/products', {
+    method: 'PATCH',
+    headers: adminHeaders(jwt, true),
+    body: JSON.stringify(payload),
   });
 }
 
@@ -220,11 +263,7 @@ export function updateAdminProductVariants(
   variants: Product['variants'],
   skuCode?: string,
 ): Promise<{ product: Product }> {
-  return requestJson('/api/admin/products', {
-    method: 'PATCH',
-    headers: adminHeaders(jwt, true),
-    body: JSON.stringify({ productId, variants, skuCode }),
-  });
+  return updateAdminProduct(jwt, { productId, variants, skuCode });
 }
 
 export function fetchAdminOrders(
