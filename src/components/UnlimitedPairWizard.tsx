@@ -670,19 +670,19 @@ export function UnlimitedPairWizard({
                 aria-current={isCurrent ? 'step' : undefined}
                 className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-xs sm:text-sm font-semibold transition-all ${
                   isCurrent
-                    ? 'border-[#B65336] bg-[#FDF1ED] text-[#B65336]'
+                    ? 'border-[#C65137] bg-[#FDF6F4] text-[#C65137]'
                     : isDone
-                      ? 'border-[#52866A]/35 bg-[#E8F3EC]/60 text-[#52866A]'
-                      : 'border-[#EDE7E0] bg-[#FAF8F5] text-[#7B685E] hover:bg-white'
+                      ? 'border-[#C5E9D6] bg-[#E5F6ED]/65 text-[#146145]'
+                      : 'border-[#EAE8E5] bg-white text-[#78726D] hover:bg-[#FAF9F7]'
                 }`}
               >
                 <span
                   className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
                     isCurrent
-                      ? 'bg-[#B65336] text-white'
+                      ? 'bg-[#C65137] text-white'
                       : isDone
-                        ? 'bg-[#52866A] text-white'
-                        : 'bg-[#EDE7E0] text-[#7B685E]'
+                        ? 'bg-[#146145] text-white'
+                        : 'bg-[#F0EDE8] text-[#78726D]'
                   }`}
                 >
                   {isDone ? <Check className="h-3 w-3" /> : item.num}
@@ -700,13 +700,13 @@ export function UnlimitedPairWizard({
       {step === 1 && (
         <div className="space-y-4">
           {/* Hero Action Card */}
-          <div className="rounded-2xl border border-[#EDE7E0] bg-white p-4 sm:p-5 shadow-soft space-y-4">
+          <div className="rounded-2xl border border-[#EAE8E5] bg-white p-4 sm:p-5 shadow-sm space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-lg sm:text-xl font-bold text-[#44352D]">
-                    กรอบขาว 4×6 นิ้ว · {visibleCount} กรอบ{' '}
-                    <span className="text-[#B65336] tabular-nums">
+                  <h1 className="text-lg sm:text-xl font-bold text-[#302D2B]">
+                    {product?.name || 'กรอบขาว 4×6 นิ้ว'} · {visibleCount} กรอบ{' '}
+                    <span className="text-[#C65137] tabular-nums">
                       ฿{formatBaht(summary.promoPrice)}
                     </span>
                   </h1>
@@ -1130,18 +1130,18 @@ export function UnlimitedPairWizard({
           STEP 2 — ที่อยู่จัดส่ง & รายละเอียดเพิ่มเติม (ไม่บังคับตาม A2)
          =================================================================== */}
       {step === 2 && (
-        <div className="rounded-2xl border border-[#EDE7E0] bg-white p-5 sm:p-6 shadow-soft space-y-5">
-          <div className="flex items-start gap-3 border-b border-[#EDE7E0] pb-4">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FDF1ED] text-[#B65336]">
-              <MapPin className="h-5 w-5" />
-            </span>
-            <div>
-              <h2 className="text-lg font-bold text-[#44352D]">ที่อยู่จัดส่ง</h2>
-              <p className="mt-0.5 text-sm text-[#7B685E]">
-                หากแจ้งที่อยู่กับแอดมินทางแชทแล้ว สามารถข้ามไปขั้นตรวจสอบคำสั่งซื้อได้เลยค่ะ
-              </p>
+          <div className="rounded-2xl border border-[#EAE8E5] bg-white p-5 sm:p-6 shadow-sm space-y-5">
+            <div className="flex items-start gap-3 border-b border-[#EAE8E5] pb-4">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FDF6F4] text-[#C65137]">
+                <MapPin className="h-5 w-5" />
+              </span>
+              <div>
+                <h2 className="text-lg font-bold text-[#302D2B]">ที่อยู่จัดส่ง</h2>
+                <p className="mt-0.5 text-sm text-[#78726D]">
+                  หากแจ้งที่อยู่กับแอดมินทางแชทแล้ว สามารถข้ามไปขั้นตรวจสอบคำสั่งซื้อได้เลยค่ะ
+                </p>
+              </div>
             </div>
-          </div>
 
           <div className="space-y-4">
             <div>
@@ -1235,7 +1235,7 @@ export function UnlimitedPairWizard({
             <button
               type="button"
               onClick={() => goToStep(3)}
-              className="hidden md:inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[#B65336] px-7 py-3 text-base font-bold text-white shadow-sm transition hover:bg-[#9D442B]"
+              className="hidden md:inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[#C65137] px-7 py-3 text-base font-bold text-white shadow-sm transition hover:bg-[#AE422A]"
             >
               <span>ตรวจสอบคำสั่งซื้อ</span>
               <ArrowRight className="h-5 w-5" />
@@ -1451,7 +1451,7 @@ export function UnlimitedPairWizard({
               type="button"
               disabled={!canSubmit}
               onClick={() => onConfirmSubmit(remainingEmptyCount > 0)}
-              className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-[#B65336] px-5 py-3.5 text-base sm:text-lg font-bold text-white shadow-md transition hover:bg-[#9D442B] active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-[#D6CBC0] disabled:text-white/90 disabled:shadow-none"
+              className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-[#C65137] px-5 py-3.5 text-base sm:text-lg font-bold text-white shadow-md transition hover:bg-[#AE422A] active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-[#D6CBC0] disabled:text-white/90 disabled:shadow-none"
             >
               {submitting ? (
                 <>
@@ -1486,7 +1486,7 @@ export function UnlimitedPairWizard({
             type="button"
             disabled={mobileBarConfig.disabled}
             onClick={mobileBarConfig.onClick}
-            className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-[#B65336] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#9D442B] active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-[#D6CBC0] disabled:text-white/90"
+            className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-[#C65137] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#AE422A] active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-[#D6CBC0] disabled:text-white/90"
           >
             <span>{mobileBarConfig.ctaLabel}</span>
             {step < 3 && <ArrowRight className="h-4 w-4" />}
