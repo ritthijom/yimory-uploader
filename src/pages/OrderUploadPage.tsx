@@ -198,8 +198,8 @@ export function OrderUploadPage() {
   const readOnly = payload ? payload.order.status !== 'PENDING_UPLOAD' : true;
   const isUnlimitedPairs = isUnlimitedPairProduct(payload?.product);
   const pairSummary = useMemo(
-    () => calculateFrame4x6Summary(uploads.length),
-    [uploads.length],
+    () => calculateFrame4x6Summary(uploads.length, payload?.product),
+    [uploads.length, payload?.product],
   );
 
   const requiredSlots = useMemo(
@@ -589,6 +589,7 @@ export function OrderUploadPage() {
             <UnlimitedPairWizard
               orderCode={order.order_code}
               token={token}
+              product={payload.product}
               slots={slots}
               uploads={uploads}
               uploadsBySlotId={uploadsBySlotId}

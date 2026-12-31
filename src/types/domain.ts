@@ -29,6 +29,7 @@ export interface VariantOption {
   value: string;
   label: string;
   colorHex?: string;
+  priceDelta?: number;
 }
 
 export interface ProductVariantDef {
@@ -38,12 +39,21 @@ export interface ProductVariantDef {
   options: VariantOption[];
 }
 
+export interface PairPricingConfig {
+  firstPairPrice: number;
+  secondPairPrice: number;
+  extraPairStep: number;
+}
+
 export interface ProductLayoutConfig {
   cols?: number;
   rows?: number;
   aspectRatio?: string;
   exportOrder?: string;
   skuCode?: string;
+  basePrice?: number;
+  slotCount?: number;
+  pairPricing?: PairPricingConfig;
   brandCaption?: string;
   centerHeaderField?: string;
   centerHeaderDecorationField?: string;
@@ -166,6 +176,7 @@ export interface AdminOrderListItem extends Order {
     slug: string;
     name: string;
     layout_type: string;
+    layout_config?: ProductLayoutConfig;
   } | null;
   upload_count: number;
   total_slots: number;

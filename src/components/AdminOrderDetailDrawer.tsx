@@ -153,7 +153,7 @@ export function AdminOrderDetailDrawer({
     ];
 
     if (isUnlimitedPairProduct(product)) {
-      const s = calculateFrame4x6Summary(detail.uploads.length);
+      const s = calculateFrame4x6Summary(detail.uploads.length, product);
       lines.push(
         `จำนวนรูป: ${detail.uploads.length} รูป (${s.billablePairs} คู่ / ${s.billableFrames} กรอบ • ราคาโปร ฿${s.promoPrice.toLocaleString('th-TH')})`,
       );
@@ -435,7 +435,7 @@ export function AdminOrderDetailDrawer({
                   </div>
                   <p className="text-[11px] text-yimory-muted">
                     {isUnlimitedPairProduct(detail.product)
-                      ? `อัปโหลดแล้ว ${detail.uploads.length} รูป (${calculateFrame4x6Summary(detail.uploads.length).billablePairs} คู่ • ฿${calculateFrame4x6Summary(detail.uploads.length).promoPrice.toLocaleString('th-TH')})`
+                      ? `อัปโหลดแล้ว ${detail.uploads.length} รูป (${calculateFrame4x6Summary(detail.uploads.length, detail.product).billablePairs} คู่ • ฿${calculateFrame4x6Summary(detail.uploads.length, detail.product).promoPrice.toLocaleString('th-TH')})`
                       : `อัปโหลดแล้ว ${detail.uploads.length}/${detail.slots.length} ช่อง`}
                     {detail.order.submitted_at
                       ? ` • ส่งงานเมื่อ ${new Date(detail.order.submitted_at).toLocaleString('th-TH')}`
@@ -597,7 +597,7 @@ export function AdminOrderDetailDrawer({
                 {isUnlimitedPairProduct(detail.product) ? (
                   <div className="space-y-3">
                     {detail.uploads.length > 0 && (() => {
-                      const s = calculateFrame4x6Summary(detail.uploads.length);
+                      const s = calculateFrame4x6Summary(detail.uploads.length, detail.product);
                       return (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-950">
                           <span className="font-semibold">

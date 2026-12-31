@@ -75,6 +75,7 @@ interface PendingOverSelect {
 interface UnlimitedPairWizardProps {
   orderCode: string;
   token: string;
+  product?: import('../types/domain').Product;
   slots: ProductSlot[];
   uploads: OrderUpload[];
   uploadsBySlotId: Map<string, OrderUpload>;
@@ -114,6 +115,7 @@ function parseInitialFrameCount(fieldValues: Record<string, string>): number {
 export function UnlimitedPairWizard({
   orderCode,
   token,
+  product,
   slots,
   uploads,
   uploadsBySlotId,
@@ -139,7 +141,7 @@ export function UnlimitedPairWizard({
   onDemoDeleteSlot,
 }: UnlimitedPairWizardProps) {
   const multiInputRef = useRef<HTMLInputElement | null>(null);
-  const pricingTable = useMemo(() => buildPairPricingTable(20), []);
+  const pricingTable = useMemo(() => buildPairPricingTable(20, product), [product]);
 
   const [step, setStep] = useState<WizardStep>(1);
   const [isOnline, setIsOnline] = useState<boolean>(
@@ -224,8 +226,8 @@ export function UnlimitedPairWizard({
 
   const frameCountForPricing = Math.max(visibleCount, uploads.length);
   const summary = useMemo(
-    () => calculateFrame4x6Summary(frameCountForPricing),
-    [frameCountForPricing],
+    () => calculateFrame4x6Summary(frameCountForPricing, product),
+    [frameCountForPricing, product],
   );
   const grandTotalWithShipping = summary.promoPrice + DEFAULT_SHIPPING_FEE_THB;
 
@@ -1578,10 +1580,10 @@ export function UnlimitedPairWizard({
           MODAL: OVER-SELECTION GUARD (Never silently bump frame count / price!)
          =================================================================== */}
       {pendingOverSelect && (() => {
-        const currentPrice = getPairPromoPrice(pendingOverSelect.currentFrames / 2);
-        const nextPrice = getPairPromoPrice(pendingOverSelect.neededEvenFrames / 2);
+        const currentPrice = getPairPromoPrice(pendingOverSelect.currentFrames / 2, product);
+        const nextPrice = getPairPromoPrice(pendingOverSelect.neededEvenFrames / 2, product);
         const delta = nextPrice - currentPrice;
-        const nextSavings = getPairSavings(pendingOverSelect.neededEvenFrames / 2);
+        const nextSavings = getPairSavings(pendingOverSelect.neededEvenFrames / 2, product);
         const missingAfterAdd =
           pendingOverSelect.neededEvenFrames -
           (uploadedInVisible.length + pendingOverSelect.files.length);

@@ -39,7 +39,11 @@ import {
   patchAdminOrder,
 } from '../lib/api';
 import { exportOrderAsZip } from '../lib/imageUtils';
-import { calculateFrame4x6Summary, isUnlimitedPairProduct } from '../lib/pairPricing';
+import {
+  calculateFrame4x6Summary,
+  isUnlimitedPairProduct,
+  resolveProductBasePrice,
+} from '../lib/pairPricing';
 import { getSupabaseClient } from '../lib/supabaseClient';
 import {
   ORDER_CHANNEL_OPTIONS,
@@ -633,6 +637,7 @@ export function AdminPage() {
           <AdminBillSummaryView
             products={products}
             onCreateOrderFromBill={handleOpenCreateOrderFromBill}
+            onOpenProductManager={() => setShowVariantsModal(true)}
           />
         ) : (
         <>
@@ -774,12 +779,11 @@ export function AdminPage() {
             </button>
             <button
               type="button"
-              disabled={products.length === 0}
               onClick={() => setShowVariantsModal(true)}
               className="btn-secondary"
             >
-              <SlidersHorizontal className="h-4 w-4" />
-              จัดการตัวเลือก
+              <SlidersHorizontal className="h-4 w-4 text-yimory-coral" />
+              สินค้า & ราคา
             </button>
             <button
               type="button"
@@ -898,7 +902,7 @@ export function AdminPage() {
                           >
                             {isUnlimitedPairProduct(order.products)
                               ? order.upload_count > 0
-                                ? `${order.upload_count} รูป (฿${calculateFrame4x6Summary(order.upload_count).promoPrice.toLocaleString('th-TH')})`
+                                ? `${order.upload_count} รูป (฿${calculateFrame4x6Summary(order.upload_count, order.products).promoPrice.toLocaleString('th-TH')})`
                                 : 'รอส่งรูป (ไม่จำกัด)'
                               : `รูป ${order.upload_count}/${order.total_slots}`}
                           </span>
@@ -1132,7 +1136,7 @@ export function AdminPage() {
                           >
                             {isUnlimitedPairProduct(order.products)
                               ? order.upload_count > 0
-                                ? `${order.upload_count} รูป (฿${calculateFrame4x6Summary(order.upload_count).promoPrice.toLocaleString('th-TH')})`
+                                ? `${order.upload_count} รูป (฿${calculateFrame4x6Summary(order.upload_count, order.products).promoPrice.toLocaleString('th-TH')})`
                                 : '0 รูป (ไม่จำกัด)'
                               : `${order.upload_count}/${order.total_slots}`}
                           </span>
@@ -1324,16 +1328,26 @@ export function AdminPage() {
         <AdminWatermarkToolModal onClose={() => setShowWatermarkModal(false)} />
       )}
 
-      {/* Manage Product Variants Modal */}
-      {showVariantsModal && session?.access_token && products.length > 0 && (
+      {/* Manage Products, Prices & Variants Modal */}
+      {showVariantsModal && session?.access_token && (
         <AdminProductVariantsModal
           jwt={session.access_token}
           products={products}
           onClose={() => setShowVariantsModal(false)}
           onUpdated={(updatedProduct) => {
-            setProducts((prev) =>
-              prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p)),
-            );
+            setProducts((prev) => {
+              if (!updatedProduct.is_active) {
+                return prev.filter((p) => p.id !== updatedProduct.id);
+              }
+              const exists = prev.some((p) => p.id === updatedProduct.id);
+              return exists
+                ? prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p))
+                : [...prev, updatedProduct];
+            });
+          }}
+          onCreated={(createdProduct) => {
+            setProducts((prev) => [...prev, createdProduct]);
+            setNewProductId(createdProduct.id);
           }}
         />
       )}
@@ -1367,9 +1381,21 @@ export function AdminPage() {
               className="space-y-4"
             >
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-yimory-ink">
-                  สินค้า (Template)
-                </label>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-yimory-ink">
+                    สินค้า (Template)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCreateModal(false);
+                      setShowVariantsModal(true);
+                    }}
+                    className="text-xs font-semibold text-yimory-coral hover:underline"
+                  >
+                    + เพิ่มสินค้า / แก้ราคา
+                  </button>
+                </div>
                 <select
                   required
                   value={newProductId}
@@ -1378,7 +1404,7 @@ export function AdminPage() {
                 >
                   {products.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name} ({p.slug})
+                      {p.name} — ฿{resolveProductBasePrice(p).toLocaleString('th-TH')}
                     </option>
                   ))}
                 </select>
@@ -1474,14 +1500,14 @@ export function AdminPage() {
                       </p>
                     </div>
                     <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-bold text-yimory-coral shadow-sm tabular-nums">
-                      ฿{calculateFrame4x6Summary(newInitialFrameCount).promoPrice.toLocaleString('th-TH')}
+                      ฿{calculateFrame4x6Summary(newInitialFrameCount, selectedCreateProduct).promoPrice.toLocaleString('th-TH')}
                     </span>
                   </div>
 
                   <div className="flex flex-wrap gap-1.5">
                     {[2, 4, 6, 8, 10, 12, 20].map((cnt) => {
                       const active = newInitialFrameCount === cnt;
-                      const price = calculateFrame4x6Summary(cnt).promoPrice;
+                      const price = calculateFrame4x6Summary(cnt, selectedCreateProduct).promoPrice;
                       return (
                         <button
                           key={cnt}
