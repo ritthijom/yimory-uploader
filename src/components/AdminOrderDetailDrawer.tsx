@@ -264,6 +264,9 @@ export function AdminOrderDetailDrawer({
       const val = (order.field_values?.[f.field_key] ?? '').trim();
       if (val) lines.push(`${f.label_th}: ${val}`);
     }
+    if ((order.field_values?.frame_caption ?? '').trim()) {
+      lines.push(`ข้อความบนรูป/กรอบ: ${order.field_values.frame_caption.trim()}`);
+    }
 
     const modifiedLabels = getModifiedSlotLabels(detail.slots, order.field_values);
     if (modifiedLabels.length > 0) {
@@ -1188,6 +1191,14 @@ export function AdminOrderDetailDrawer({
                       </div>
                     );
                   })}
+                  {detail.order.field_values?.frame_caption?.trim() && (
+                    <div className="flex justify-between gap-4 py-2">
+                      <dt className="text-[#78726D]">ข้อความบนรูป / กรอบ</dt>
+                      <dd className="max-w-[65%] whitespace-pre-wrap text-right font-semibold text-[#302D2B]">
+                        {detail.order.field_values.frame_caption.trim()}
+                      </dd>
+                    </div>
+                  )}
                   {detail.order.customer_note && (
                     <div className="flex justify-between gap-4 py-2">
                       <dt className="text-[#78726D]">หมายเหตุ</dt>

@@ -45,6 +45,15 @@ export interface PairPricingConfig {
   extraPairStep: number;
 }
 
+export interface ProductFeaturesConfig {
+  allowText?: boolean;
+  allowBackgroundColor?: boolean;
+  allowDecoration?: boolean;
+  allowDateField?: boolean;
+  allowEditSlotLabels?: boolean;
+  allowCustomerNote?: boolean;
+}
+
 export interface ProductLayoutConfig {
   cols?: number;
   rows?: number;
@@ -54,6 +63,7 @@ export interface ProductLayoutConfig {
   basePrice?: number;
   slotCount?: number;
   pairPricing?: PairPricingConfig;
+  features?: ProductFeaturesConfig;
   brandCaption?: string;
   centerHeaderField?: string;
   centerHeaderDecorationField?: string;

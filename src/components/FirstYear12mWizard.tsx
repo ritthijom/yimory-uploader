@@ -39,6 +39,7 @@ import {
   uploadBlobToPresignedUrl,
 } from '../lib/imageUtils';
 import { resolveProductBasePrice } from '../lib/pairPricing';
+import { resolveProductFeatures } from '../lib/productFeatures';
 import {
   getModifiedSlotLabels,
   getResolvedSlotLabel,
@@ -224,6 +225,10 @@ export function FirstYear12mWizard({
   const isGridRing = product.layout_type === 'grid_ring';
   const isSingleSlotProduct = slots.length <= 1;
   const resolvedClockColors = resolveClockLayerColors(selectedVariant);
+  const features = useMemo(
+    () => resolveProductFeatures(product, fields),
+    [product, fields],
+  );
 
   const applyVariantUpdates = (updates: Record<string, string>) => {
     if (onChangeVariantsBatch) {
@@ -321,11 +326,24 @@ export function FirstYear12mWizard({
 
   const extraFields = useMemo(
     () =>
-      fields.filter(
-        (f) => f.field_key !== primaryNameField?.field_key && f.field_key !== 'bg_tone',
-      ),
-    [fields, primaryNameField],
+      fields.filter((f) => {
+        if (f.field_key === primaryNameField?.field_key || f.field_key === 'bg_tone') return false;
+        if (f.field_key === decorationFieldKey && !features.allowDecoration) return false;
+        if (
+          (f.field_key === footerDateKey || f.field_key.includes('date')) &&
+          !features.allowDateField
+        ) {
+          return false;
+        }
+        if (f.field_key === 'customer_note' && !features.allowCustomerNote) return false;
+        return true;
+      }),
+    [fields, primaryNameField, decorationFieldKey, footerDateKey, features],
   );
+
+  // When Admin enabled allowText on a product with no text field in DB (e.g. รูปวาด+กรอบ 4x6),
+  // expose an optional "ข้อความบนรูป / กรอบ (ไม่บังคับ)" saved in field_values.frame_caption
+  const useFallbackCaptionText = features.allowText && !primaryNameField;
 
   // Variants categorization for Step 2
   const variants = product.variants ?? [];
@@ -782,10 +800,16 @@ export function FirstYear12mWizard({
     }
 
     if (step === 2) {
-      const nameVal = primaryNameField ? (fieldValues[primaryNameField.field_key] ?? '').trim() : '';
+      const nameVal = primaryNameField
+        ? (fieldValues[primaryNameField.field_key] ?? '').trim()
+        : (fieldValues.frame_caption ?? '').trim();
       return {
         statusTop: 'ขั้นที่ 2 · แต่งกรอบ',
-        statusSub: nameVal ? `ชื่อบนกรอบ: ${nameVal}` : 'ปรับตัวเลือกและข้อความบนกรอบ',
+        statusSub: nameVal
+          ? `ข้อความ: ${nameVal}`
+          : features.allowText
+            ? 'เขียนข้อความหรือปรับตัวเลือกกรอบ (ไม่บังคับ)'
+            : 'ปรับตัวเลือกกรอบตามต้องการ',
         primaryLabel: returnedFromReview ? 'กลับหน้าตรวจสอบ' : 'กรอกที่อยู่',
         primaryTone: 'coral' as const,
         disabled: false,
@@ -1239,8 +1263,8 @@ export function FirstYear12mWizard({
                 </div>
               )}
 
-              {/* 2.1 ชื่อบนกรอบ (Primary Name Field FIRST!) */}
-              {primaryNameField && (
+              {/* 2.1 ชื่อบนกรอบ / ข้อความบนรูป (controlled by features.allowText) */}
+              {features.allowText && primaryNameField && (
                 <div className="space-y-2">
                   <div className="flex items-baseline justify-between gap-2">
                     <label
@@ -1250,8 +1274,10 @@ export function FirstYear12mWizard({
                       {primaryNameField.field_key === 'child_name'
                         ? 'ชื่อบนกรอบ'
                         : primaryNameField.label_th}
-                      {primaryNameField.is_required && (
+                      {primaryNameField.is_required ? (
                         <span className="ml-1 text-[#C65137]">*</span>
+                      ) : (
+                        <span className="ml-1.5 text-xs font-normal text-[#78726D]">(ไม่บังคับ)</span>
                       )}
                     </label>
                     {primaryNameField.max_length && (
@@ -1306,6 +1332,68 @@ export function FirstYear12mWizard({
                         if (primaryNameField.max_length && next.length > primaryNameField.max_length)
                           return;
                         onChangeField(primaryNameField.field_key, next);
+                      }}
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* Optional Caption input for products like รูปวาด+กรอบ 4x6 that allow text without a required DB field */}
+              {useFallbackCaptionText && (
+                <div className="space-y-2">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <label
+                      htmlFor="fy-field-frame_caption"
+                      className="text-sm font-bold text-[#302D2B] sm:text-base"
+                    >
+                      ข้อความบนรูป / กรอบ{' '}
+                      <span className="text-xs font-normal text-[#78726D]">(ไม่บังคับ)</span>
+                    </label>
+                    <span className="text-xs text-[#78726D] tabular-nums">
+                      {(fieldValues.frame_caption ?? '').length}/60
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="fy-field-frame_caption"
+                      type="text"
+                      disabled={readOnly}
+                      maxLength={60}
+                      value={fieldValues.frame_caption ?? ''}
+                      onChange={(e) => onChangeField('frame_caption', e.target.value)}
+                      placeholder="เช่น Happy Birthday, ชื่อคนสำคัญ หรือเว้นว่างไว้ได้ค่ะ"
+                      className="input-minimal min-h-[48px] bg-white text-base font-semibold text-[#302D2B]"
+                    />
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenEmojiTrayKey((cur) =>
+                            cur === 'frame_caption' ? null : 'frame_caption',
+                          )
+                        }
+                        title="เพิ่มสัญลักษณ์ในข้อความ"
+                        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border transition ${
+                          openEmojiTrayKey === 'frame_caption'
+                            ? 'border-[#C65137] bg-[#FDF6F4] text-[#C65137]'
+                            : 'border-[#EAE8E5] bg-white text-[#5A544F] hover:bg-[#F7F6F4]'
+                        }`}
+                      >
+                        <SmilePlus className="h-5 w-5" />
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11.5px] text-[#78726D]">
+                    หากไม่ต้องการใส่ข้อความบนรูป สามารถเว้นว่างไว้แล้วกดถัดไปได้เลยค่ะ
+                  </p>
+                  {openEmojiTrayKey === 'frame_caption' && !readOnly && (
+                    <SymbolPickerTray
+                      disabled={readOnly}
+                      onSelect={(sym) => {
+                        const cur = fieldValues.frame_caption ?? '';
+                        const next = cur + sym;
+                        if (next.length > 60) return;
+                        onChangeField('frame_caption', next);
                       }}
                     />
                   )}
@@ -1405,8 +1493,8 @@ export function FirstYear12mWizard({
                 );
               })()}
 
-              {/* 2.3 สีพื้นหลัง (Clock 2-Layer Picker OR 6-Swatch Palette with Color Names) */}
-              {isClockRing ? (
+              {/* 2.3 สีพื้นหลัง (only shown when features.allowBackgroundColor is enabled!) */}
+              {features.allowBackgroundColor && (isClockRing ? (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#302D2B]">
@@ -1605,7 +1693,7 @@ export function FirstYear12mWizard({
                   })}
                 </div>
               </div>
-              )}
+              ))}
 
               {/* 2.4 ขนาดและความลึก (Real product variants from DB) */}
               {otherVariants.map((variant) => {
@@ -1701,7 +1789,7 @@ export function FirstYear12mWizard({
               )}
 
               {/* 2.5 รายละเอียดเพิ่มเติม (Folded Accordion) */}
-              {(extraFields.length > 0 || !isSingleSlotProduct) && (
+              {(extraFields.length > 0 || (features.allowEditSlotLabels && !isSingleSlotProduct)) && (
               <div className="overflow-hidden rounded-2xl border border-[#EAE8E5] bg-[#FAF9F7]">
                 <button
                   type="button"
@@ -1799,8 +1887,8 @@ export function FirstYear12mWizard({
                       );
                     })}
 
-                    {/* Editable Month/Slot Labels (only for multi-slot products) */}
-                    {!isSingleSlotProduct && (
+                    {/* Editable Month/Slot Labels (only when allowEditSlotLabels is enabled) */}
+                    {features.allowEditSlotLabels && !isSingleSlotProduct && (
                       <SlotLabelEditor
                         slots={slots}
                         fieldValues={fieldValues}
@@ -2057,18 +2145,23 @@ export function FirstYear12mWizard({
                   )}
                 </div>
 
-                {/* Highlighted Name on Frame for easy spellcheck */}
-                {primaryNameField && (
+                {/* Highlighted Name / Caption on Frame for easy spellcheck */}
+                {features.allowText && (primaryNameField || fieldValues.frame_caption?.trim()) && (
                   <div className="rounded-xl bg-[#FAF9F7] px-3.5 py-2.5">
                     <p className="text-[11px] font-medium text-[#78726D]">
-                      {primaryNameField.field_key === 'child_name'
-                        ? 'ชื่อที่จะพิมพ์บนกรอบ (กรุณาตรวจตัวสะกด)'
-                        : primaryNameField.label_th}
+                      {primaryNameField
+                        ? primaryNameField.field_key === 'child_name'
+                          ? 'ชื่อที่จะพิมพ์บนกรอบ (กรุณาตรวจตัวสะกด)'
+                          : primaryNameField.label_th
+                        : 'ข้อความบนรูป / กรอบ'}
                     </p>
                     <p className="mt-0.5 text-lg font-bold text-[#302D2B]">
-                      {fieldValues[primaryNameField.field_key]?.trim() || (
+                      {(primaryNameField
+                        ? fieldValues[primaryNameField.field_key]
+                        : fieldValues.frame_caption
+                      )?.trim() || (
                         <span className="text-sm font-normal text-[#78726D]">
-                          {primaryNameField.is_required ? 'ยังไม่ได้กรอก' : 'ไม่ระบุ'}
+                          {primaryNameField?.is_required ? 'ยังไม่ได้กรอก' : 'ไม่ใส่ข้อความ'}
                         </span>
                       )}
                     </p>
@@ -2088,10 +2181,14 @@ export function FirstYear12mWizard({
                       </div>
                     );
                   })}
-                  <div className="flex justify-between gap-3 py-2">
-                    <dt className="text-[#78726D]">สีพื้นหลัง</dt>
-                    <dd className="text-right font-semibold text-[#302D2B]">{currentBgToneLabel}</dd>
-                  </div>
+                  {features.allowBackgroundColor && (
+                    <div className="flex justify-between gap-3 py-2">
+                      <dt className="text-[#78726D]">สีพื้นหลัง</dt>
+                      <dd className="text-right font-semibold text-[#302D2B]">
+                        {currentBgToneLabel}
+                      </dd>
+                    </div>
+                  )}
                   {extraFields.map((f) => {
                     const val = (fieldValues[f.field_key] ?? '').trim();
                     if (!val) return null;

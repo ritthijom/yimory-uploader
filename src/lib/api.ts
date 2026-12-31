@@ -9,6 +9,7 @@ import type {
   OrderUpload,
   PairPricingConfig,
   Product,
+  ProductFeaturesConfig,
   ProductSlot,
 } from '../types/domain';
 
@@ -228,6 +229,7 @@ export function createAdminProduct(
     layoutType: 'single_canvas' | 'grid' | 'unlimited_pairs' | 'grid_ring' | 'clock_ring';
     slotCount?: number;
     pairPricing?: PairPricingConfig;
+    features?: ProductFeaturesConfig;
     variants?: Product['variants'];
   },
 ): Promise<{ product: Product }> {
@@ -247,6 +249,7 @@ export function updateAdminProduct(
     skuCode?: string;
     isActive?: boolean;
     pairPricing?: PairPricingConfig;
+    features?: ProductFeaturesConfig;
     variants?: Product['variants'];
   },
 ): Promise<{ product: Product }> {

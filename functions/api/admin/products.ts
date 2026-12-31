@@ -27,6 +27,15 @@ interface PairPricingInput {
   extraPairStep?: number;
 }
 
+interface ProductFeaturesInput {
+  allowText?: boolean;
+  allowBackgroundColor?: boolean;
+  allowDecoration?: boolean;
+  allowDateField?: boolean;
+  allowEditSlotLabels?: boolean;
+  allowCustomerNote?: boolean;
+}
+
 interface CreateProductBody {
   name?: string;
   slug?: string;
@@ -35,6 +44,7 @@ interface CreateProductBody {
   layoutType?: 'single_canvas' | 'grid' | 'unlimited_pairs' | 'grid_ring' | 'clock_ring';
   slotCount?: number;
   pairPricing?: PairPricingInput;
+  features?: ProductFeaturesInput;
   variants?: VariantGroupInput[];
 }
 
@@ -45,6 +55,7 @@ interface PatchProductBody {
   skuCode?: string;
   isActive?: boolean;
   pairPricing?: PairPricingInput;
+  features?: ProductFeaturesInput;
   variants?: VariantGroupInput[];
 }
 
@@ -137,6 +148,20 @@ function sanitizePairPricing(input?: PairPricingInput | null) {
     secondPairPrice: Math.round(second),
     extraPairStep: Math.round(step),
   };
+}
+
+function sanitizeFeatures(input?: ProductFeaturesInput | null): ProductFeaturesInput | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const out: ProductFeaturesInput = {};
+  if (typeof input.allowText === 'boolean') out.allowText = input.allowText;
+  if (typeof input.allowBackgroundColor === 'boolean')
+    out.allowBackgroundColor = input.allowBackgroundColor;
+  if (typeof input.allowDecoration === 'boolean') out.allowDecoration = input.allowDecoration;
+  if (typeof input.allowDateField === 'boolean') out.allowDateField = input.allowDateField;
+  if (typeof input.allowEditSlotLabels === 'boolean')
+    out.allowEditSlotLabels = input.allowEditSlotLabels;
+  if (typeof input.allowCustomerNote === 'boolean') out.allowCustomerNote = input.allowCustomerNote;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function slugifyProductName(name: string): string {
@@ -376,6 +401,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         }
       : undefined;
 
+  const cleanFeatures = sanitizeFeatures(body.features);
+
   const layoutConfig: Record<string, unknown> = {
     cols,
     rows,
@@ -386,6 +413,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     slotCount,
     ...(cleanSku ? { skuCode: cleanSku } : {}),
     ...(pairPricing ? { pairPricing } : {}),
+    ...(cleanFeatures ? { features: cleanFeatures } : {}),
     ...(layoutType === 'grid_ring' || layoutType === 'clock_ring'
       ? {
           centerHeaderField: 'child_name',
@@ -553,6 +581,17 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
     nextConfig.pairPricing = cleanPair;
     nextConfig.basePrice = cleanPair.firstPairPrice;
     configChanged = true;
+  }
+
+  if (body.features !== undefined) {
+    const cleanFeatures = sanitizeFeatures(body.features);
+    if (cleanFeatures) {
+      nextConfig.features = {
+        ...((currentConfig.features as Record<string, unknown> | undefined) ?? {}),
+        ...cleanFeatures,
+      };
+      configChanged = true;
+    }
   }
 
   if (configChanged) {

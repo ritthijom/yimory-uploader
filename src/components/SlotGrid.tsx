@@ -561,7 +561,9 @@ export function SlotGrid({
                     </div>
                   ) : (
                     <div className="mt-1 w-full truncate text-[10.5px] font-medium tracking-tight text-[#302D2B]/85 sm:text-xs">
-                      {getResolvedSlotLabel(slot, fieldValues)}
+                      {isSingleCanvas && fieldValues?.frame_caption?.trim()
+                        ? fieldValues.frame_caption.trim()
+                        : getResolvedSlotLabel(slot, fieldValues)}
                     </div>
                   )}
                 </button>

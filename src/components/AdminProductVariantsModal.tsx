@@ -22,8 +22,50 @@ import {
   resolveProductBasePrice,
   resolveProductPairPricing,
 } from '../lib/pairPricing';
+import {
+  getDefaultFeaturesForLayout,
+  resolveProductFeatures,
+  type ResolvedProductFeatures,
+} from '../lib/productFeatures';
 import type { PairPricingConfig, Product, ProductVariantDef } from '../types/domain';
 import { WarmSelect } from './WarmSelect';
+
+const FEATURE_TOGGLE_ITEMS: Array<{
+  key: keyof ResolvedProductFeatures;
+  label: string;
+  desc: string;
+}> = [
+  {
+    key: 'allowText',
+    label: 'เขียนข้อความบนรูป / กรอบ (ไม่บังคับ)',
+    desc: 'เปิดช่องให้ลูกค้าพิมพ์ชื่อหรือข้อความสั้น ๆ บนชิ้นงาน',
+  },
+  {
+    key: 'allowBackgroundColor',
+    label: 'เปลี่ยนสีพื้นหลัง',
+    desc: 'ให้ลูกค้าเลือกโทนสีพื้นหลังของกรอบได้เอง',
+  },
+  {
+    key: 'allowDecoration',
+    label: 'สัญลักษณ์ตกแต่งข้างชื่อ',
+    desc: 'เลือกหัวใจหรือสัญลักษณ์ประดับข้างข้อความ',
+  },
+  {
+    key: 'allowDateField',
+    label: 'กรอกวันเกิด / วันที่สำคัญ',
+    desc: 'แสดงปฏิทินเลือกวันที่ใต้รูปหลัก',
+  },
+  {
+    key: 'allowEditSlotLabels',
+    label: 'แก้ป้ายชื่อเดือน / ช่อง (สินค้าหลายช่อง)',
+    desc: 'ให้ลูกค้าเปลี่ยนข้อความใต้แต่ละช่อง เช่น 1–2 ขวบ',
+  },
+  {
+    key: 'allowCustomerNote',
+    label: 'ช่องหมายเหตุถึงร้าน',
+    desc: 'เปิดช่องฝากข้อความเพิ่มเติมถึงทีมออกแบบ',
+  },
+];
 
 interface AdminProductVariantsModalProps {
   jwt: string;
@@ -123,6 +165,9 @@ export function AdminProductVariantsModal({
     extraPairStep: 80,
   });
   const [draftVariants, setDraftVariants] = useState<ProductVariantDef[]>([]);
+  const [draftFeatures, setDraftFeatures] = useState<ResolvedProductFeatures>(() =>
+    getDefaultFeaturesForLayout('single_canvas'),
+  );
   const [newOptionLabels, setNewOptionLabels] = useState<Record<string, string>>({});
   const [newOptionColors, setNewOptionColors] = useState<Record<string, string>>({});
   const [newOptionPrices, setNewOptionPrices] = useState<Record<string, string>>({});
@@ -144,6 +189,9 @@ export function AdminProductVariantsModal({
   const [createPairSecond, setCreatePairSecond] = useState('189');
   const [createPairStep, setCreatePairStep] = useState('80');
   const [createIncludeFrameColors, setCreateIncludeFrameColors] = useState(true);
+  const [createFeatures, setCreateFeatures] = useState<ResolvedProductFeatures>(() =>
+    getDefaultFeaturesForLayout('single_canvas'),
+  );
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -192,6 +240,7 @@ export function AdminProductVariantsModal({
     );
     setDraftIsActive(selectedProduct.is_active !== false);
     setDraftPairPricing(resolveProductPairPricing(selectedProduct));
+    setDraftFeatures(resolveProductFeatures(selectedProduct));
     setDraftVariants(
       (selectedProduct.variants ?? []).map((g) => ({
         ...g,
@@ -367,6 +416,7 @@ export function AdminProductVariantsModal({
         skuCode: draftSkuCode,
         isActive: draftIsActive,
         ...(isSelectedUnlimitedPairs ? { pairPricing: draftPairPricing } : {}),
+        features: draftFeatures,
         variants: draftVariants,
       });
 
@@ -428,6 +478,7 @@ export function AdminProductVariantsModal({
             ? Math.min(24, Math.max(2, parseNonNegativeInt(createSlotCount) || 4))
             : undefined,
         pairPricing,
+        features: createFeatures,
         variants: initialVariants,
       });
 
@@ -606,7 +657,10 @@ export function AdminProductVariantsModal({
                       <button
                         key={opt.value}
                         type="button"
-                        onClick={() => setCreateLayoutType(opt.value)}
+                        onClick={() => {
+                          setCreateLayoutType(opt.value);
+                          setCreateFeatures(getDefaultFeaturesForLayout(opt.value));
+                        }}
                         className={`rounded-2xl border p-3.5 text-left transition ${
                           active
                             ? 'border-yimory-coral bg-yimory-coral-soft/50 ring-1 ring-yimory-coral/25'
@@ -718,6 +772,42 @@ export function AdminProductVariantsModal({
                 />
                 <span>สร้างตัวเลือกสีกรอบเริ่มต้น (สีขาว / สีไม้ธรรมชาติ) ให้ด้วย</span>
               </label>
+
+              {/* Feature Toggles for New Product */}
+              <div className="space-y-2.5 rounded-2xl border border-yimory-border bg-yimory-bg/60 p-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-yimory-brown">
+                    ฟังก์ชันหน้าลูกค้าสำหรับสินค้านี้
+                  </h3>
+                  <p className="text-xs text-yimory-muted">
+                    ติ๊กเปิดเฉพาะฟังก์ชันที่ต้องการให้ลูกค้าปรับแต่งได้
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {FEATURE_TOGGLE_ITEMS.map((item) => (
+                    <label
+                      key={`create-feat-${item.key}`}
+                      className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-yimory-border bg-white p-2.5 text-xs transition hover:border-yimory-coral/50"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={createFeatures[item.key]}
+                        onChange={(e) =>
+                          setCreateFeatures((prev) => ({
+                            ...prev,
+                            [item.key]: e.target.checked,
+                          }))
+                        }
+                        className="mt-0.5 h-4 w-4 shrink-0 rounded accent-yimory-coral"
+                      />
+                      <span className="min-w-0">
+                        <span className="block font-semibold text-yimory-ink">{item.label}</span>
+                        <span className="block text-[11px] text-yimory-muted">{item.desc}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
             </div>
           ) : (
             /* ============================================================
@@ -932,6 +1022,47 @@ export function AdminProductVariantsModal({
                         </div>
                       </div>
                     )}
+                  </div>
+
+                  {/* Per-Product Customer Feature Controls */}
+                  <div className="space-y-2.5 rounded-2xl border border-yimory-border bg-yimory-bg/60 p-4">
+                    <div>
+                      <h3 className="text-sm font-semibold text-yimory-brown">
+                        ฟังก์ชันหน้าลูกค้าสำหรับสินค้านี้
+                      </h3>
+                      <p className="text-xs text-yimory-muted">
+                        คุมได้ทันทีว่าสินค้านี้ให้ลูกค้าเขียนข้อความ เปลี่ยนสีพื้นหลัง หรือแก้ชื่อเดือนได้หรือไม่
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {FEATURE_TOGGLE_ITEMS.map((item) => (
+                        <label
+                          key={`edit-feat-${item.key}`}
+                          className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-yimory-border bg-white p-2.5 text-xs transition hover:border-yimory-coral/50"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={draftFeatures[item.key]}
+                            onChange={(e) => {
+                              setDraftFeatures((prev) => ({
+                                ...prev,
+                                [item.key]: e.target.checked,
+                              }));
+                              setSavedNotice(null);
+                            }}
+                            className="mt-0.5 h-4 w-4 shrink-0 rounded accent-yimory-coral"
+                          />
+                          <span className="min-w-0">
+                            <span className="block font-semibold text-yimory-ink">
+                              {item.label}
+                            </span>
+                            <span className="block text-[11px] text-yimory-muted">
+                              {item.desc}
+                            </span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
                   </div>
 
                   {/* Variant Groups */}
