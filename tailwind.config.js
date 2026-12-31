@@ -4,7 +4,7 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Inter"', '"Noto Sans Thai"', 'system-ui', '-apple-system', 'sans-serif'],
+        sans: ['"DM Sans"', '"Noto Sans Thai"', '"Inter"', 'system-ui', '-apple-system', 'sans-serif'],
       },
       colors: {
         yimory: {

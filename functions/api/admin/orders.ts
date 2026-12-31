@@ -101,6 +101,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const url = new URL(request.url);
   const statusFilter = url.searchParams.get('status')?.trim();
+  const channelFilter = url.searchParams.get('channel')?.trim();
+  const productIdFilter = url.searchParams.get('productId')?.trim();
   const q = url.searchParams.get('q')?.trim();
 
   let query = auth.supabase
@@ -127,10 +129,18 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     `,
     )
     .order('created_at', { ascending: false })
-    .limit(200);
+    .limit(500);
 
   if (statusFilter && statusFilter !== 'ALL') {
     query = query.eq('status', statusFilter);
+  }
+
+  if (channelFilter && channelFilter !== 'ALL') {
+    query = query.eq('channel', channelFilter);
+  }
+
+  if (productIdFilter && productIdFilter !== 'ALL') {
+    query = query.eq('product_id', productIdFilter);
   }
 
   if (q) {
@@ -140,15 +150,22 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     );
   }
 
-  const { data: orders, error } = await query;
-  if (error) {
+  const [ordersRes, slotCountsRes, submittedCountRes] = await Promise.all([
+    query,
+    auth.supabase.from('product_slots').select('product_id, is_required'),
+    auth.supabase
+      .from('orders')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'SUBMITTED'),
+  ]);
+
+  if (ordersRes.error) {
     return errorResponse('ไม่สามารถโหลดรายการออเดอร์ได้', 500, 'DB_ERROR');
   }
 
-  // นับจำนวนช่องทั้งหมดของแต่ละสินค้าเพื่อให้แสดงความคืบหน้า เช่น 13/13
-  const { data: slotCounts } = await auth.supabase
-    .from('product_slots')
-    .select('product_id, is_required');
+  const orders = ordersRes.data;
+  const slotCounts = slotCountsRes.data;
+  const storeSubmittedCount = submittedCountRes.count ?? 0;
 
   const productSlotTotals = new Map<string, { total: number; required: number }>();
   for (const row of slotCounts ?? []) {
@@ -180,6 +197,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return jsonResponse({
     admin: auth.admin,
     orders: formatted,
+    meta: {
+      storeSubmittedCount,
+      totalMatching: formatted.length,
+    },
   });
 };
 

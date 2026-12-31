@@ -208,38 +208,46 @@ export interface ExportUrlsResponse {
 
 export const ORDER_STATUS_META: Record<
   OrderStatus,
-  { label: string; badgeClass: string }
+  { label: string; shortLabel: string; badgeClass: string }
 > = {
   PENDING_UPLOAD: {
     label: 'รอส่งรูปภาพ',
-    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    shortLabel: 'รอรูป',
+    badgeClass: 'bg-[#FDF3DD] text-[#835611] border-[#F4DFB3]',
   },
   SUBMITTED: {
-    label: 'ส่งรูปครบแล้ว',
-    badgeClass: 'bg-yimory-coral-soft text-yimory-coral border-yimory-coral/30',
+    label: 'ส่งรูปแล้ว',
+    shortLabel: 'ส่งรูปแล้ว',
+    badgeClass: 'bg-[#E5F6ED] text-[#146145] border-[#C5E9D6]',
   },
   DRAFTING: {
     label: 'กำลังออกแบบ',
-    badgeClass: 'bg-sky-50 text-sky-800 border-sky-200',
+    shortLabel: 'กำลังออกแบบ',
+    badgeClass: 'bg-[#FFF1E6] text-[#9A4D16] border-[#F7D7BE]',
   },
   WAITING_APPROVAL: {
-    label: 'รอลูกค้าตรวจแบบ',
-    badgeClass: 'bg-purple-50 text-purple-800 border-purple-200',
+    label: 'รอตรวจแบบ',
+    shortLabel: 'รอตรวจแบบ',
+    badgeClass: 'bg-[#F1EDFC] text-[#624696] border-[#DDD3F6]',
   },
   APPROVED: {
     label: 'ยืนยันแบบแล้ว',
-    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    shortLabel: 'ยืนยันแบบแล้ว',
+    badgeClass: 'bg-[#E3F5F2] text-[#0F6A5B] border-[#BEE6DF]',
   },
   PRINTING: {
-    label: 'กำลังผลิต/พิมพ์',
-    badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+    label: 'กำลังผลิต',
+    shortLabel: 'กำลังผลิต',
+    badgeClass: 'bg-[#E8F1FC] text-[#305D94] border-[#CADDF7]',
   },
   SHIPPED: {
     label: 'จัดส่งแล้ว',
-    badgeClass: 'bg-stone-100 text-stone-700 border-stone-200',
+    shortLabel: 'จัดส่งแล้ว',
+    badgeClass: 'bg-[#F0F1F2] text-[#515962] border-[#DFE2E5]',
   },
   CANCELLED: {
     label: 'ยกเลิก',
-    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+    shortLabel: 'ยกเลิก',
+    badgeClass: 'bg-[#FDECEC] text-[#A5323A] border-[#F7CACA]',
   },
 };

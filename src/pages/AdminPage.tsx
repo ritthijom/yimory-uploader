@@ -1,33 +1,41 @@
 import type { Session } from '@supabase/supabase-js';
 import {
-  BellRing,
-  Calendar,
+  Bell,
   Check,
   ChevronDown,
-  ChevronUp,
   ClipboardList,
   Copy,
   Download,
   Eye,
+  LayoutList,
   Link2,
   Loader2,
   LogOut,
+  MoreHorizontal,
+  Package,
   Plus,
   Receipt,
   RefreshCw,
+  Rows3,
   Search,
   SlidersHorizontal,
   Stamp,
+  User,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminBillSummaryView } from '../components/AdminBillSummaryView';
 import { AdminInstallButton } from '../components/AdminInstallButton';
 import { AdminOrderDetailDrawer } from '../components/AdminOrderDetailDrawer';
+import {
+  AdminOrdersFilterSheet,
+  ORDER_SORT_OPTIONS,
+  type OrderSortOption,
+} from '../components/AdminOrdersFilterSheet';
 import { AdminProductVariantsModal } from '../components/AdminProductVariantsModal';
 import { AdminWatermarkToolModal } from '../components/AdminWatermarkToolModal';
 import { AnimatedCheckmark } from '../components/AnimatedCheckmark';
-import { ScrollReveal } from '../components/ScrollReveal';
+import { ProductSymbolIcon, getShortProductName } from '../components/ProductSymbolIcon';
 import { StatusBadge } from '../components/StatusBadge';
 import { WarmSelect } from '../components/WarmSelect';
 import { YimoryLoader } from '../components/YimoryLoader';
@@ -56,6 +64,16 @@ import {
 } from '../types/domain';
 
 const LOCAL_LINKS_STORAGE_KEY = 'yimory_admin_order_links_v1';
+const COMPACT_VIEW_STORAGE_KEY = 'yimory_admin_orders_compact_v1';
+
+const OTHER_STATUSES: OrderStatus[] = [
+  'DRAFTING',
+  'WAITING_APPROVAL',
+  'APPROVED',
+  'PRINTING',
+  'SHIPPED',
+  'CANCELLED',
+];
 
 function loadCachedLinks(): Record<string, string> {
   try {
@@ -76,16 +94,20 @@ function saveCachedLink(orderCode: string, uploadPath: string): void {
   }
 }
 
-const ALL_STATUSES: OrderStatus[] = [
-  'PENDING_UPLOAD',
-  'SUBMITTED',
-  'DRAFTING',
-  'WAITING_APPROVAL',
-  'APPROVED',
-  'PRINTING',
-  'SHIPPED',
-  'CANCELLED',
-];
+function loadCompactPreference(): boolean {
+  try {
+    return window.localStorage.getItem(COMPACT_VIEW_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function normalizeChannel(ch: string): string {
+  const up = (ch || '').toUpperCase();
+  if (up === 'FACEBOOK') return 'FB';
+  if (up === 'SHOPEE') return 'SP';
+  return up;
+}
 
 function getTodayDateString(): string {
   const now = new Date();
@@ -100,16 +122,6 @@ function formatThaiDate(iso: string): string {
     day: '2-digit',
     month: 'short',
     year: '2-digit',
-  });
-}
-
-function formatThaiDateTime(iso: string): string {
-  return new Date(iso).toLocaleDateString('th-TH', {
-    day: '2-digit',
-    month: 'short',
-    year: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
   });
 }
 
@@ -189,6 +201,23 @@ function buildPreviewOrderCodePrefix(
   return `${yymm}${sku}${colorCode}-0001`;
 }
 
+function formatPhotoProgress(order: AdminOrderListItem): { text: string; isComplete: boolean } {
+  if (isUnlimitedPairProduct(order.products)) {
+    return {
+      text: `${order.upload_count} รูป`,
+      isComplete: order.status === 'SUBMITTED' || order.upload_count >= 2,
+    };
+  }
+  const total = order.total_slots > 0 ? order.total_slots : order.required_slots;
+  if (total <= 0) {
+    return { text: `${order.upload_count} รูป`, isComplete: order.upload_count > 0 };
+  }
+  return {
+    text: `${order.upload_count}/${total}`,
+    isComplete: order.upload_count >= total,
+  };
+}
+
 export function AdminPage() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -203,11 +232,24 @@ export function AdminPage() {
   const [adminEmail, setAdminEmail] = useState<string | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<AdminOrderListItem[]>([]);
+  const [storeSubmittedCount, setStoreSubmittedCount] = useState<number>(0);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [dashboardError, setDashboardError] = useState<string | null>(null);
 
+  // Search, Filters & View Preferences
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [channelFilter, setChannelFilter] = useState<string>('ALL');
+  const [productFilter, setProductFilter] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<OrderSortOption>('newest');
   const [searchQuery, setSearchQuery] = useState('');
+  const [compactView, setCompactView] = useState<boolean>(() => loadCompactPreference());
+
+  // Popovers & Sheets
+  const [showBellPopover, setShowBellPopover] = useState(false);
+  const [showUserMenu, setShowUserMenu] = useState(false);
+  const [showOtherStatusPicker, setShowOtherStatusPicker] = useState(false);
+  const [showFilterSheet, setShowFilterSheet] = useState(false);
+  const [desktopRowMenuId, setDesktopRowMenuId] = useState<string | null>(null);
 
   // Main Admin Tabs & Modals
   const [activeTab, setActiveTab] = useState<'orders' | 'bill'>('orders');
@@ -238,10 +280,51 @@ export function AdminPage() {
 
   // Export & Detail drawer state
   const [selectedOrderCode, setSelectedOrderCode] = useState<string | null>(null);
-  const [expandedMobileIds, setExpandedMobileIds] = useState<Record<string, boolean>>({});
   const [exportingCode, setExportingCode] = useState<string | null>(null);
   const [exportProgress, setExportProgress] = useState<string>('');
   const [updatingStatusCode, setUpdatingStatusCode] = useState<string | null>(null);
+
+  const bellRef = useRef<HTMLDivElement | null>(null);
+  const userMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Close popovers on outside click / Escape
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (bellRef.current && !bellRef.current.contains(e.target as Node)) {
+        setShowBellPopover(false);
+      }
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setShowUserMenu(false);
+      }
+      setDesktopRowMenuId(null);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowBellPopover(false);
+        setShowUserMenu(false);
+        setShowOtherStatusPicker(false);
+        setDesktopRowMenuId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, []);
+
+  const toggleCompactView = () => {
+    setCompactView((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(COMPACT_VIEW_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     let active = true;
@@ -277,15 +360,20 @@ export function AdminPage() {
     setLoadingOrders(true);
     setDashboardError(null);
     try {
+      // Load full accessible order set (up to 500) so search, channel, product, and tab counts
+      // remain accurate across all pages and instant without losing scroll position.
       const [ordersRes, productsRes] = await Promise.all([
-        fetchAdminOrders(session.access_token, {
-          status: statusFilter,
-          q: searchQuery,
-        }),
+        fetchAdminOrders(session.access_token),
         fetchAdminProducts(session.access_token),
       ]);
       setAdminEmail(ordersRes.admin.email);
       setOrders(ordersRes.orders);
+      const localSubCount = ordersRes.orders.filter((o) => o.status === 'SUBMITTED').length;
+      setStoreSubmittedCount(
+        typeof ordersRes.meta?.storeSubmittedCount === 'number'
+          ? ordersRes.meta.storeSubmittedCount
+          : localSubCount,
+      );
       setProducts(productsRes.products);
       if (productsRes.products.length > 0 && !newProductId) {
         setNewProductId(productsRes.products[0].id);
@@ -295,13 +383,13 @@ export function AdminPage() {
     } finally {
       setLoadingOrders(false);
     }
-  }, [session?.access_token, statusFilter, searchQuery, newProductId]);
+  }, [session?.access_token, newProductId]);
 
   useEffect(() => {
     if (session?.access_token) {
       void loadDashboardData();
     }
-  }, [session?.access_token, statusFilter]);
+  }, [session?.access_token]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -324,9 +412,11 @@ export function AdminPage() {
   };
 
   const handleSignOut = async () => {
+    setShowUserMenu(false);
     const supabase = await getSupabaseClient();
     await supabase.auth.signOut();
     setOrders([]);
+    setStoreSubmittedCount(0);
     setAdminEmail(null);
   };
 
@@ -334,13 +424,12 @@ export function AdminPage() {
 
   useEffect(() => {
     if (!selectedCreateProduct) return;
-    // ค่าเริ่มต้นคือ "ให้ลูกค้าเลือกเอง" ทุกหัวข้อ (ว่างไว้) แอดมินค่อยกดเลือกเฉพาะหัวข้อที่ลูกค้ายืนยันในแชท
     setNewSelectedVariant({});
   }, [selectedCreateProduct?.id]);
 
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!session?.access_token || !newProductId) return;
+    if (!session?.access_token || !newProductId || creating) return;
     setCreating(true);
     setDashboardError(null);
     try {
@@ -390,6 +479,7 @@ export function AdminPage() {
       setNewInitialFrameCount(2);
       setPreselectVariants(false);
       await loadDashboardData();
+      setShowCreateModal(false);
     } catch (err) {
       setDashboardError(err instanceof Error ? err.message : 'สร้างออเดอร์ไม่สำเร็จ');
     } finally {
@@ -425,7 +515,11 @@ export function AdminPage() {
     const parsedFrames = parseInt(order.field_values?.initial_frame_count ?? '', 10);
     const message = buildCustomerInviteMessage(order.order_code, fullUrl, order.customer_name, {
       productName: order.products?.name ?? null,
-      frameCount: is4x6 ? (Number.isFinite(parsedFrames) && parsedFrames >= 2 ? parsedFrames : 2) : null,
+      frameCount: is4x6
+        ? Number.isFinite(parsedFrames) && parsedFrames >= 2
+          ? parsedFrames
+          : 2
+        : null,
     });
     try {
       await navigator.clipboard.writeText(message);
@@ -440,6 +534,9 @@ export function AdminPage() {
 
   const handleStatusChange = async (orderCode: string, nextStatus: OrderStatus) => {
     if (!session?.access_token) return;
+    if (updatingStatusCode === orderCode) return;
+    const previousOrder = orders.find((o) => o.order_code === orderCode);
+    const prevStatus = previousOrder?.status;
     setUpdatingStatusCode(orderCode);
     setDashboardError(null);
     try {
@@ -451,15 +548,23 @@ export function AdminPage() {
           item.order_code === orderCode ? { ...item, status: order.status } : item,
         ),
       );
+      if (prevStatus && prevStatus !== order.status) {
+        if (prevStatus === 'SUBMITTED' && order.status !== 'SUBMITTED') {
+          setStoreSubmittedCount((c) => Math.max(0, c - 1));
+        } else if (prevStatus !== 'SUBMITTED' && order.status === 'SUBMITTED') {
+          setStoreSubmittedCount((c) => c + 1);
+        }
+      }
     } catch (err) {
       setDashboardError(err instanceof Error ? err.message : 'เปลี่ยนสถานะไม่สำเร็จ');
+      throw err;
     } finally {
       setUpdatingStatusCode(null);
     }
   };
 
   const handleExportZip = async (orderCode: string) => {
-    if (!session?.access_token) return;
+    if (!session?.access_token || exportingCode) return;
     setExportingCode(orderCode);
     setExportProgress('กำลังขอสิทธิ์ดาวน์โหลด...');
     setDashboardError(null);
@@ -474,7 +579,6 @@ export function AdminPage() {
         setExportProgress(`กำลังรวมไฟล์ ${done}/${total}...`);
       });
 
-      // เมื่อโหลด ZIP สำเร็จ หากออเดอร์ยังอยู่สถานะ SUBMITTED ให้เปลี่ยนเป็น DRAFTING (กำลังออกแบบ) อัตโนมัติเพื่อให้แจ้งเตือนหายไป
       if (exportData.order.status === 'SUBMITTED') {
         try {
           const { order: updated } = await patchAdminOrder(session.access_token, orderCode, {
@@ -485,8 +589,9 @@ export function AdminPage() {
               item.order_code === orderCode ? { ...item, status: updated.status } : item,
             ),
           );
+          setStoreSubmittedCount((c) => Math.max(0, c - 1));
         } catch {
-          // หากเปลี่ยนสถานะอัตโนมัติไม่สำเร็จ แอดมินยังเปลี่ยนเองจาก dropdown ได้
+          // admin can still change status manually
         }
       }
     } catch (err) {
@@ -497,6 +602,115 @@ export function AdminPage() {
     }
   };
 
+  // Store-wide submitted orders (for Bell notification panel)
+  const storeSubmittedOrders = useMemo(
+    () => orders.filter((o) => o.status === 'SUBMITTED'),
+    [orders],
+  );
+
+  // Scoped orders matching search + channel + product (BEFORE status tab)
+  // Used to calculate exact tab numbers for ทั้งหมด / ส่งรูปแล้ว / รอรูป / อื่น ๆ
+  const scopedWithoutStatus = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return orders.filter((order) => {
+      if (channelFilter !== 'ALL' && normalizeChannel(order.channel) !== channelFilter) {
+        return false;
+      }
+      if (productFilter !== 'ALL' && order.product_id !== productFilter) {
+        return false;
+      }
+      if (q) {
+        const haystacks = [
+          order.customer_name ?? '',
+          order.order_code ?? '',
+          order.external_ref ?? '',
+          order.products?.name ?? '',
+          order.field_values?.shipping_name ?? '',
+          order.field_values?.shipping_phone ?? '',
+        ];
+        const matched = haystacks.some((h) => h.toLowerCase().includes(q));
+        if (!matched) return false;
+      }
+      return true;
+    });
+  }, [orders, searchQuery, channelFilter, productFilter]);
+
+  const scopedStatusCounts = useMemo(() => {
+    const counts: Record<string, number> = {
+      ALL: scopedWithoutStatus.length,
+      PENDING_UPLOAD: 0,
+      SUBMITTED: 0,
+      DRAFTING: 0,
+      WAITING_APPROVAL: 0,
+      APPROVED: 0,
+      PRINTING: 0,
+      SHIPPED: 0,
+      CANCELLED: 0,
+      OTHER: 0,
+    };
+    for (const o of scopedWithoutStatus) {
+      counts[o.status] = (counts[o.status] ?? 0) + 1;
+      if (OTHER_STATUSES.includes(o.status)) {
+        counts.OTHER += 1;
+      }
+    }
+    return counts;
+  }, [scopedWithoutStatus]);
+
+  // Final filtered & sorted orders
+  const filteredOrders = useMemo(() => {
+    const list =
+      statusFilter === 'ALL'
+        ? scopedWithoutStatus
+        : scopedWithoutStatus.filter((o) => o.status === statusFilter);
+
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      if (sortBy === 'oldest') {
+        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      }
+      if (sortBy === 'submitted_desc') {
+        const ta = a.submitted_at ? new Date(a.submitted_at).getTime() : 0;
+        const tb = b.submitted_at ? new Date(b.submitted_at).getTime() : 0;
+        if (tb !== ta) return tb - ta;
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      }
+      if (sortBy === 'name_asc') {
+        return (a.customer_name || 'ฮฮฮ').localeCompare(b.customer_name || 'ฮฮฮ', 'th');
+      }
+      // newest
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
+    return sorted;
+  }, [scopedWithoutStatus, statusFilter, sortBy]);
+
+  const activeFilterCount =
+    (channelFilter !== 'ALL' ? 1 : 0) +
+    (productFilter !== 'ALL' ? 1 : 0) +
+    (sortBy !== 'newest' ? 1 : 0);
+
+  const hasAnyFilterOrSearch =
+    statusFilter !== 'ALL' ||
+    channelFilter !== 'ALL' ||
+    productFilter !== 'ALL' ||
+    sortBy !== 'newest' ||
+    searchQuery.trim() !== '';
+
+  const resetAllFilters = () => {
+    setStatusFilter('ALL');
+    setChannelFilter('ALL');
+    setProductFilter('ALL');
+    setSortBy('newest');
+    setSearchQuery('');
+  };
+
+  const isOtherStatusSelected = OTHER_STATUSES.includes(statusFilter as OrderStatus);
+
+  const selectedOrderItem = useMemo(
+    () => (selectedOrderCode ? orders.find((o) => o.order_code === selectedOrderCode) ?? null : null),
+    [orders, selectedOrderCode],
+  );
+
   if (!authReady) {
     return <YimoryLoader message="กำลังเชื่อมต่อระบบหลังบ้าน YIMORY..." />;
   }
@@ -504,11 +718,11 @@ export function AdminPage() {
   // Login Screen
   if (!session) {
     return (
-      <div className="flex min-h-screen items-center justify-center px-4">
-        <div className="card-minimal w-full max-w-sm p-6 sm:p-7">
+      <div className="flex min-h-screen items-center justify-center bg-[#FAF9F7] px-4">
+        <div className="w-full max-w-sm rounded-3xl border border-[#EAE8E5] bg-white p-6 shadow-sm sm:p-7">
           <div className="mb-6 flex flex-col items-center text-center">
             <YimoryLogo variant="full" size="md" />
-            <p className="mt-2 text-xs uppercase tracking-[0.2em] text-yimory-muted">
+            <p className="mt-2 text-xs font-medium uppercase tracking-[0.2em] text-[#78726D]">
               Studio Admin
             </p>
           </div>
@@ -521,7 +735,7 @@ export function AdminPage() {
 
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-yimory-ink">อีเมล</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[#302D2B]">อีเมล</label>
               <input
                 type="email"
                 required
@@ -532,7 +746,7 @@ export function AdminPage() {
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-yimory-ink">รหัสผ่าน</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[#302D2B]">รหัสผ่าน</label>
               <input
                 type="password"
                 required
@@ -541,7 +755,11 @@ export function AdminPage() {
                 className="input-minimal"
               />
             </div>
-            <button type="submit" disabled={signingIn} className="btn-primary w-full py-2.5">
+            <button
+              type="submit"
+              disabled={signingIn}
+              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#C65137] px-6 text-sm font-semibold text-white shadow-sm transition hover:bg-[#AE422A] disabled:opacity-50"
+            >
               {signingIn ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -557,15 +775,14 @@ export function AdminPage() {
     );
   }
 
-  const submittedCount = orders.filter((o) => o.status === 'SUBMITTED').length;
-
   const handleOpenCreateOrderFromBill = (prefill: { note: string; productName?: string }) => {
     setCreatedLink(null);
     if (prefill.note) setNewCustomerNote(prefill.note);
     if (prefill.productName) {
-      const matched = products.find((p) =>
-        p.name.toLowerCase().includes(prefill.productName!.toLowerCase()) ||
-        prefill.productName!.toLowerCase().includes(p.name.toLowerCase()),
+      const matched = products.find(
+        (p) =>
+          p.name.toLowerCase().includes(prefill.productName!.toLowerCase()) ||
+          prefill.productName!.toLowerCase().includes(p.name.toLowerCase()),
       );
       if (matched) setNewProductId(matched.id);
     }
@@ -574,707 +791,848 @@ export function AdminPage() {
   };
 
   return (
-    <div className="min-h-screen pb-28 md:pb-16">
-      {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-yimory-border bg-white/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <YimoryLogo size="md" />
-            <span className="rounded-full bg-yimory-sand px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wider text-yimory-muted">
-              Admin
-            </span>
+    <div className="min-h-screen overflow-x-clip bg-white text-[#302D2B]">
+      {/* =====================================================================
+          1. TOP HEADER BAR: Logo + Desktop Nav + Bell (Store-wide Submitted) + User Menu
+         ===================================================================== */}
+      <header className="sticky top-0 z-30 h-[57px] border-b border-[#EAE8E5] bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-2 px-3 sm:px-6">
+          {/* Left: Logo + Desktop Nav */}
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('orders');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="flex items-center gap-2 focus:outline-none"
+            >
+              <YimoryLogo size="sm" />
+              <span className="hidden rounded-full bg-[#F5F3F0] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#78726D] min-[370px]:inline-block">
+                Admin
+              </span>
+            </button>
 
-            {/* Desktop Main Navigation Tabs */}
+            {/* Desktop Navigation Tabs (md+) */}
             <nav
               aria-label="เมนูหลักหลังบ้าน"
-              className="ml-2 hidden items-center gap-1 rounded-full bg-yimory-sand/80 p-1 md:flex"
+              className="ml-2 hidden items-center gap-1 md:flex"
             >
               <button
                 type="button"
                 onClick={() => setActiveTab('orders')}
-                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-semibold transition ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition ${
                   activeTab === 'orders'
-                    ? 'bg-white text-yimory-ink shadow-sm'
-                    : 'text-yimory-muted hover:text-yimory-ink'
+                    ? 'bg-[#302D2B] text-white'
+                    : 'text-[#66605B] hover:bg-[#F5F3F0] hover:text-[#302D2B]'
                 }`}
               >
                 <ClipboardList className="h-4 w-4" />
                 ออเดอร์
-                {submittedCount > 0 && (
-                  <span className="rounded-full bg-yimory-coral px-1.5 py-0.5 text-[11px] font-bold leading-none text-white">
-                    {submittedCount}
-                  </span>
-                )}
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('bill')}
-                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-semibold transition ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition ${
                   activeTab === 'bill'
-                    ? 'bg-white text-yimory-coral shadow-sm'
-                    : 'text-yimory-muted hover:text-yimory-ink'
+                    ? 'bg-[#302D2B] text-white'
+                    : 'text-[#66605B] hover:bg-[#F5F3F0] hover:text-[#302D2B]'
                 }`}
               >
                 <Receipt className="h-4 w-4" />
                 สรุปยอด
               </button>
+              <button
+                type="button"
+                onClick={() => setShowVariantsModal(true)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold text-[#66605B] transition hover:bg-[#F5F3F0] hover:text-[#302D2B]"
+              >
+                <Package className="h-4 w-4" />
+                สินค้า
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowWatermarkModal(true)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold text-[#66605B] transition hover:bg-[#F5F3F0] hover:text-[#302D2B]"
+              >
+                <Stamp className="h-4 w-4" />
+                ติดลายน้ำ
+              </button>
             </nav>
           </div>
-          <div className="flex items-center gap-2.5">
-            <span className="hidden text-xs text-yimory-muted lg:inline-block">
-              {adminEmail ?? session.user.email}
-            </span>
-            <AdminInstallButton />
-            <button type="button" onClick={handleSignOut} className="btn-secondary px-3.5 py-2 text-xs sm:text-sm">
-              <LogOut className="h-4 w-4" />
-              <span className="hidden sm:inline">ออกจากระบบ</span>
+
+          {/* Right: Refresh + Bell + User Menu (Logout lives inside User Menu) */}
+          <div className="flex shrink-0 items-center gap-1">
+            {/* Refresh button */}
+            <button
+              type="button"
+              onClick={() => void loadDashboardData()}
+              disabled={loadingOrders}
+              aria-label="รีเฟรชรายการออเดอร์"
+              title="รีเฟรช"
+              className="flex h-11 w-11 items-center justify-center rounded-full text-[#5A544F] transition hover:bg-[#F5F3F0] hover:text-[#302D2B] active:scale-95 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-[18px] w-[18px] ${loadingOrders ? 'animate-spin' : ''}`} />
             </button>
+
+            {/* Bell Notification Button (Store-wide submitted count) */}
+            <div ref={bellRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUserMenu(false);
+                  setShowBellPopover((v) => !v);
+                }}
+                aria-label={`แจ้งเตือนงานส่งรูปแล้ว ${storeSubmittedCount} รายการ`}
+                className="relative flex h-11 w-11 items-center justify-center rounded-full text-[#302D2B] transition hover:bg-[#F5F3F0] active:scale-95"
+              >
+                <Bell className="h-5 w-5" />
+                {storeSubmittedCount > 0 && (
+                  <span className="absolute right-1.5 top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#C65137] px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white tabular-nums">
+                    {storeSubmittedCount > 99 ? '99+' : storeSubmittedCount}
+                  </span>
+                )}
+              </button>
+
+              {showBellPopover && (
+                <div className="fixed inset-x-3 top-[62px] z-50 overflow-hidden rounded-2xl border border-[#EAE8E5] bg-white shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80">
+                  <div className="flex items-center justify-between border-b border-[#EAE8E5] px-4 py-3">
+                    <div>
+                      <p className="text-sm font-bold text-[#302D2B]">
+                        ลูกค้าส่งรูปแล้ว ({storeSubmittedCount})
+                      </p>
+                      <p className="text-[11px] text-[#78726D]">
+                        นับจากออเดอร์ทั้งร้านที่พร้อมโหลด ZIP
+                      </p>
+                    </div>
+                    {storeSubmittedCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('orders');
+                          setStatusFilter('SUBMITTED');
+                          setShowBellPopover(false);
+                        }}
+                        className="rounded-full bg-[#E5F6ED] px-2.5 py-1 text-xs font-semibold text-[#146145] hover:bg-[#D5F0E2]"
+                      >
+                        กรองดูทั้งหมด
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-72 divide-y divide-[#EAE8E5] overflow-y-auto">
+                    {storeSubmittedOrders.length === 0 ? (
+                      <p className="px-4 py-8 text-center text-xs text-[#78726D]">
+                        ไม่มีงานค้างรอโหลดรูปในขณะนี้
+                      </p>
+                    ) : (
+                      storeSubmittedOrders.map((o) => {
+                        const prog = formatPhotoProgress(o);
+                        return (
+                          <button
+                            key={o.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('orders');
+                              setSelectedOrderCode(o.order_code);
+                              setShowBellPopover(false);
+                            }}
+                            className="flex min-h-[56px] w-full items-center justify-between gap-2.5 px-4 py-2.5 text-left transition hover:bg-[#FAF9F7]"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm font-bold text-[#302D2B]">
+                                {o.customer_name || 'ไม่ระบุชื่อลูกค้า'}
+                              </p>
+                              <p className="truncate text-xs text-[#78726D]">
+                                {getShortProductName(o.products?.name)} · {o.order_code}
+                              </p>
+                            </div>
+                            <span className="shrink-0 rounded-full bg-[#E5F6ED] px-2.5 py-0.5 text-xs font-semibold text-[#146145] tabular-nums">
+                              {prog.text}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* User Menu Button (Compact toggle, PWA Install, Sign Out) */}
+            <div ref={userMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBellPopover(false);
+                  setShowUserMenu((v) => !v);
+                }}
+                aria-label="เมนูผู้ใช้"
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-[#EAE8E5] bg-[#FAF9F7] text-[#302D2B] transition hover:bg-[#F0EDE8] active:scale-95"
+              >
+                <User className="h-[18px] w-[18px]" />
+              </button>
+
+              <div
+                className={
+                  showUserMenu
+                    ? 'fixed inset-x-3 top-[62px] z-50 overflow-hidden rounded-2xl border border-[#EAE8E5] bg-white shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-64'
+                    : 'hidden'
+                }
+              >
+                  <div className="border-b border-[#EAE8E5] px-4 py-3">
+                    <p className="text-[11px] font-medium text-[#78726D]">บัญชีแอดมิน</p>
+                    <p className="truncate text-xs font-semibold text-[#302D2B]">
+                      {adminEmail ?? session.user.email}
+                    </p>
+                  </div>
+                  <div className="p-1.5 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleCompactView();
+                        setShowUserMenu(false);
+                      }}
+                      className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium text-[#302D2B] transition hover:bg-[#F7F6F4]"
+                    >
+                      <span className="inline-flex items-center gap-2.5">
+                        {compactView ? (
+                          <LayoutList className="h-4 w-4 text-[#78726D]" />
+                        ) : (
+                          <Rows3 className="h-4 w-4 text-[#78726D]" />
+                        )}
+                        มุมมองแบบย่อ
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          compactView
+                            ? 'bg-[#E5F6ED] text-[#146145]'
+                            : 'bg-[#F0F1F2] text-[#515962]'
+                        }`}
+                      >
+                        {compactView ? 'เปิด' : 'ปิด'}
+                      </span>
+                    </button>
+
+                    <AdminInstallButton menuItem onAfterClick={() => setShowUserMenu(false)} />
+
+                    <div className="my-1 border-t border-[#EAE8E5]" />
+
+                    <button
+                      type="button"
+                      onClick={() => void handleSignOut()}
+                      className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold text-[#A5323A] transition hover:bg-[#FDECEC]"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      ออกจากระบบ
+                    </button>
+                  </div>
+                </div>
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 pt-5 sm:px-6 sm:pt-6">
-        {activeTab === 'bill' ? (
+      {/* =====================================================================
+          MAIN CONTENT
+         ===================================================================== */}
+      {activeTab === 'bill' ? (
+        <main className="mx-auto max-w-6xl bg-[#FCF9F5] px-4 pt-5 pb-28 sm:px-6 md:pb-12">
           <AdminBillSummaryView
             products={products}
             onCreateOrderFromBill={handleOpenCreateOrderFromBill}
             onOpenProductManager={() => setShowVariantsModal(true)}
           />
-        ) : (
-        <>
-        {/* One-time Created Order Link Banner */}
-        {createdLink && (
-          <div className="mb-6 rounded-2xl border border-yimory-coral/40 bg-yimory-coral-soft p-5 shadow-soft animate-yimory-pop">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 items-start gap-3">
-                <AnimatedCheckmark size="sm" className="mt-0.5" />
-                <div className="min-w-0">
-                  <p className="text-xs font-medium uppercase tracking-wider text-yimory-coral">
-                    สร้างออเดอร์ {createdLink.orderCode} สำเร็จ (ลิงก์แสดงครั้งเดียว)
-                  </p>
-                  <p className="mt-1 break-all rounded-lg bg-white/90 px-3 py-2 font-mono text-xs text-yimory-ink">
-                    {createdLink.fullUrl}
-                  </p>
-                  <p className="mt-1.5 text-[11px] text-yimory-muted">
-                    กรุณาคัดลอกลิงก์นี้ส่งให้ลูกค้าทันที ระบบเก็บเฉพาะค่าแฮชของ Token เพื่อความปลอดภัย
-                  </p>
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <button type="button" onClick={handleCopyNewLink} className="btn-primary text-xs">
-                  {copiedNewLink ? (
-                    <>
-                      <Check className="h-4 w-4" />
-                      คัดลอกแล้ว
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-4 w-4" />
-                      คัดลอกลิงก์ลูกค้า
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCreatedLink(null)}
-                  className="rounded-full p-2 text-yimory-muted hover:bg-white/80"
-                  aria-label="ปิด"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {dashboardError && (
-          <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
-            {dashboardError}
-          </div>
-        )}
-
-        {/* แถบแจ้งเตือนเด่นชัดเมื่อมีออเดอร์ที่ลูกค้าส่งรูปเข้ามาแล้ว */}
-        {submittedCount > 0 && statusFilter !== 'SUBMITTED' && (
-          <button
-            type="button"
-            onClick={() => setStatusFilter('SUBMITTED')}
-            className="mb-5 flex w-full items-center justify-between gap-3 rounded-2xl border-2 border-yimory-coral/50 bg-gradient-to-r from-yimory-coral-soft via-white to-yimory-sun-soft/60 px-4 py-3.5 text-left shadow-soft transition hover:scale-[1.01] active:scale-[0.99]"
-          >
-            <div className="flex items-center gap-3">
-              <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-yimory-coral text-white shadow-sm">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-yimory-coral opacity-40" />
-                <BellRing className="relative h-5 w-5" />
-              </span>
-              <div>
-                <p className="text-sm sm:text-base font-semibold text-yimory-brown">
-                  มี {submittedCount} ออเดอร์ที่ลูกค้าส่งรูปเข้ามาแล้ว!
-                </p>
-                <p className="text-xs sm:text-sm text-yimory-muted">
-                  แตะที่นี่เพื่อกรองดูเฉพาะออเดอร์ที่พร้อมออกแบบและ Export ZIP
-                </p>
-              </div>
-            </div>
-            <span className="shrink-0 rounded-full bg-yimory-coral px-3.5 py-1.5 text-xs sm:text-sm font-medium text-white">
-              ดูทั้งหมด
-            </span>
-          </button>
-        )}
-
-        {/* Toolbar */}
-        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-1 flex-wrap items-center gap-2">
-            <div className="relative flex-1 sm:max-w-xs">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-yimory-muted" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void loadDashboardData();
-                }}
-                placeholder="ค้นหารหัสออเดอร์ / ชื่อลูกค้า / ref..."
-                className="input-minimal pl-9"
-              />
-            </div>
-
-            <WarmSelect
-              value={statusFilter}
-              onChange={(val) => setStatusFilter(val)}
-              title="กรองตามสถานะออเดอร์"
-              className="w-40 sm:w-44"
-              options={[
-                { value: 'ALL', label: 'ทุกสถานะ' },
-                ...ALL_STATUSES.map((st) => ({
-                  value: st,
-                  label: ORDER_STATUS_META[st].label,
-                })),
-              ]}
-            />
-
-            <button
-              type="button"
-              onClick={() => void loadDashboardData()}
-              disabled={loadingOrders}
-              className="btn-secondary text-xs"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loadingOrders ? 'animate-spin' : ''}`} />
-              รีเฟรช
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveTab('bill')}
-              className="btn-secondary"
-            >
-              <Receipt className="h-4 w-4 text-yimory-coral" />
-              สรุปยอด
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowWatermarkModal(true)}
-              className="btn-secondary"
-            >
-              <Stamp className="h-4 w-4 text-yimory-coral" />
-              ติดลายน้ำ
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowVariantsModal(true)}
-              className="btn-secondary"
-            >
-              <SlidersHorizontal className="h-4 w-4 text-yimory-coral" />
-              สินค้า & ราคา
-            </button>
+        </main>
+      ) : (
+        <main className="mx-auto max-w-6xl pb-28 md:pb-12">
+          {/* 2. Page Heading Row: "ออเดอร์ลูกค้า" + Single "+ สร้างออเดอร์" Button */}
+          <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-3 sm:px-6 sm:pt-5">
+            <h1 className="text-[22px] font-bold tracking-tight text-[#302D2B] sm:text-2xl">
+              ออเดอร์ลูกค้า
+            </h1>
             <button
               type="button"
               onClick={() => {
                 setCreatedLink(null);
                 setShowCreateModal(true);
               }}
-              className="btn-primary"
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#C65137] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#AE422A] active:scale-[0.97]"
             >
               <Plus className="h-4 w-4" />
-              สร้างออเดอร์ใหม่
+              <span>สร้างออเดอร์</span>
             </button>
           </div>
-        </div>
 
-        {/* Orders List */}
-        <ScrollReveal delayMs={60}>
-          <div className="card-minimal overflow-hidden">
-          {loadingOrders && orders.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 py-16 text-sm text-yimory-muted">
-              <Loader2 className="h-5 w-5 animate-spin text-yimory-coral" />
-              กำลังโหลดคิวออเดอร์...
+          {/* One-time Created Order Link Banner */}
+          {createdLink && (
+            <div className="mx-4 mb-3 rounded-2xl border border-[#C65137]/35 bg-[#FDF6F4] p-4 sm:mx-6 animate-yimory-pop">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 items-start gap-3">
+                  <AnimatedCheckmark size="sm" className="mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#C65137]">
+                      สร้างออเดอร์ {createdLink.orderCode} สำเร็จ
+                    </p>
+                    <p className="mt-1 break-all rounded-lg bg-white px-3 py-2 font-mono text-xs text-[#302D2B] ring-1 ring-[#EAE8E5]">
+                      {createdLink.fullUrl}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyNewLink()}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#C65137] px-4 text-xs font-semibold text-white hover:bg-[#AE422A]"
+                  >
+                    {copiedNewLink ? (
+                      <>
+                        <Check className="h-4 w-4" />
+                        คัดลอกแล้ว
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" />
+                        คัดลอกลิงก์ลูกค้า
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCreatedLink(null)}
+                    className="flex h-11 w-11 items-center justify-center rounded-full text-[#78726D] hover:bg-white"
+                    aria-label="ปิด"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
             </div>
-          ) : orders.length === 0 ? (
-            <div className="py-16 text-center text-sm text-yimory-muted">
-              ยังไม่มีคำสั่งซื้อในเงื่อนไขที่เลือก
+          )}
+
+          {dashboardError && (
+            <div className="mx-4 mb-3 flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800 sm:mx-6">
+              <span>{dashboardError}</span>
+              <button
+                type="button"
+                onClick={() => setDashboardError(null)}
+                className="p-1 text-rose-700"
+                aria-label="ปิดข้อความแจ้งเตือน"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* 3. STICKY SEARCH + FILTER + SINGLE-ROW STATUS TABS */}
+          <div className="sticky top-[57px] z-20 border-b border-[#EAE8E5] bg-white/95 backdrop-blur-md">
+            <div className="px-3 pt-2 pb-2 min-[360px]:px-4 sm:px-6">
+              {/* Row 1: Search Input + Filter Button */}
+              <div className="flex items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8C8681]" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="ค้นหาชื่อลูกค้า หรือรหัสออเดอร์..."
+                    aria-label="ค้นหาชื่อลูกค้าหรือรหัสออเดอร์"
+                    className="min-h-[44px] w-full rounded-xl border border-[#EAE8E5] bg-[#F7F6F4] pl-10 pr-9 text-sm text-[#302D2B] placeholder:text-[#8C8681] transition focus:border-[#C65137] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#C65137]/15"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="ล้างคำค้นหา"
+                      className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-[#8C8681] hover:bg-[#EAE8E5]/70 hover:text-[#302D2B]"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowFilterSheet(true)}
+                  aria-label="เปิดตัวกรอง"
+                  className={`relative inline-flex h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-sm font-semibold transition active:scale-[0.97] ${
+                    activeFilterCount > 0
+                      ? 'border-[#C65137] bg-[#FDF6F4] text-[#C65137]'
+                      : 'border-[#EAE8E5] bg-white text-[#302D2B] hover:bg-[#F7F6F4]'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                  <span className="hidden sm:inline">กรอง</span>
+                  {activeFilterCount > 0 && (
+                    <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#C65137] px-1 text-[11px] font-bold text-white tabular-nums">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {/* Row 2: Single-Row Status Tabs: ทั้งหมด / ส่งรูปแล้ว / รอรูป / อื่น ๆ */}
+              <div
+                role="tablist"
+                aria-label="กรองตามสถานะออเดอร์"
+                className="mt-2.5 flex items-center gap-1 sm:gap-1.5"
+              >
+                {[
+                  { key: 'ALL', label: 'ทั้งหมด', count: scopedStatusCounts.ALL ?? 0 },
+                  { key: 'SUBMITTED', label: 'ส่งรูปแล้ว', count: scopedStatusCounts.SUBMITTED ?? 0 },
+                  {
+                    key: 'PENDING_UPLOAD',
+                    label: 'รอรูป',
+                    count: scopedStatusCounts.PENDING_UPLOAD ?? 0,
+                  },
+                ].map((tab) => {
+                  const active = statusFilter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setStatusFilter(tab.key)}
+                      className={`inline-flex min-h-[44px] flex-auto items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[11.5px] font-semibold transition min-[360px]:px-2.5 min-[360px]:text-xs sm:flex-none sm:px-3.5 sm:text-sm ${
+                        active
+                          ? 'bg-[#302D2B] text-white'
+                          : 'bg-[#F7F6F4] text-[#5A544F] hover:bg-[#EFECE8]'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className={`text-[11px] tabular-nums ${
+                          active ? 'text-white/80' : 'text-[#8C8681]'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {/* Tab 4: "อื่น ๆ" (shows selected status label when picked) */}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isOtherStatusSelected}
+                  onClick={() => setShowOtherStatusPicker(true)}
+                  className={`inline-flex min-h-[44px] min-w-0 flex-auto items-center justify-center gap-0.5 whitespace-nowrap rounded-full px-2 text-[11.5px] font-semibold transition min-[360px]:gap-1 min-[360px]:px-2.5 min-[360px]:text-xs sm:flex-none sm:px-3.5 sm:text-sm ${
+                    isOtherStatusSelected
+                      ? 'bg-[#C65137] text-white'
+                      : 'bg-[#F7F6F4] text-[#5A544F] hover:bg-[#EFECE8]'
+                  }`}
+                >
+                  <span className="truncate">
+                    {isOtherStatusSelected
+                      ? ORDER_STATUS_META[statusFilter as OrderStatus].shortLabel
+                      : 'อื่น ๆ'}
+                  </span>
+                  <span
+                    className={`shrink-0 text-[11px] tabular-nums ${
+                      isOtherStatusSelected ? 'text-white/85' : 'text-[#8C8681]'
+                    }`}
+                  >
+                    {isOtherStatusSelected
+                      ? scopedStatusCounts[statusFilter] ?? 0
+                      : scopedStatusCounts.OTHER ?? 0}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                </button>
+              </div>
+
+              {/* Active Filters Summary Bar (only shown when channel/product/sort applied) */}
+              {activeFilterCount > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 pt-1">
+                  {channelFilter !== 'ALL' && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#EAE8E5] bg-[#FAF9F7] px-2.5 py-1 text-xs font-medium text-[#302D2B]">
+                      ช่องทาง: {channelFilter}
+                      <button
+                        type="button"
+                        onClick={() => setChannelFilter('ALL')}
+                        aria-label="ลบตัวกรองช่องทาง"
+                        className="ml-0.5 text-[#78726D] hover:text-[#302D2B]"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  )}
+                  {productFilter !== 'ALL' && (
+                    <span className="inline-flex max-w-[200px] items-center gap-1 rounded-full border border-[#EAE8E5] bg-[#FAF9F7] px-2.5 py-1 text-xs font-medium text-[#302D2B]">
+                      <span className="truncate">
+                        สินค้า: {getShortProductName(products.find((p) => p.id === productFilter)?.name)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setProductFilter('ALL')}
+                        aria-label="ลบตัวกรองสินค้า"
+                        className="ml-0.5 shrink-0 text-[#78726D] hover:text-[#302D2B]"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  )}
+                  {sortBy !== 'newest' && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#EAE8E5] bg-[#FAF9F7] px-2.5 py-1 text-xs font-medium text-[#302D2B]">
+                      เรียง: {ORDER_SORT_OPTIONS.find((s) => s.value === sortBy)?.label}
+                      <button
+                        type="button"
+                        onClick={() => setSortBy('newest')}
+                        aria-label="รีเซ็ตลำดับการแสดงผล"
+                        className="ml-0.5 text-[#78726D] hover:text-[#302D2B]"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="px-2 py-1 text-xs font-semibold text-[#C65137] hover:underline"
+                  >
+                    ล้างทั้งหมด
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* =================================================================
+              4. ORDER LIST (Mobile Clean White Rows + Desktop Clean Table)
+             ================================================================= */}
+          {loadingOrders && orders.length === 0 ? (
+            <div className="flex items-center justify-center gap-2 py-20 text-sm text-[#78726D]">
+              <Loader2 className="h-5 w-5 animate-spin text-[#C65137]" />
+              กำลังโหลดรายการออเดอร์...
+            </div>
+          ) : filteredOrders.length === 0 ? (
+            <div className="px-6 py-16 text-center">
+              <p className="text-base font-semibold text-[#302D2B]">
+                ไม่พบออเดอร์ที่ตรงกับเงื่อนไข
+              </p>
+              <p className="mt-1 text-sm text-[#78726D]">
+                {hasAnyFilterOrSearch
+                  ? 'ลองล้างคำค้นหาหรือตัวกรองเพื่อดูออเดอร์ทั้งหมด'
+                  : 'ยังไม่มีออเดอร์ในระบบ กด “+ สร้างออเดอร์” เพื่อเริ่มต้น'}
+              </p>
+              {hasAnyFilterOrSearch && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#EAE8E5] bg-white px-5 text-sm font-semibold text-[#C65137] transition hover:bg-[#FDF6F4]"
+                >
+                  กลับไปดูทั้งหมด
+                </button>
+              )}
             </div>
           ) : (
             <>
-              {/* Mobile View: Expandable Order Cards (ไม่ต้องเลื่อนขวา เห็นสถานะ+ปุ่มสำคัญทันที) */}
-              <div className="divide-y divide-yimory-border/80 lg:hidden">
-                {orders.map((order) => {
-                  const isExporting = exportingCode === order.order_code;
-                  const rowLinkPath = order.upload_link_path || cachedLinks[order.order_code];
-                  const isRowCopied = copiedRowCode === order.order_code;
-                  const isExpanded = Boolean(expandedMobileIds[order.id]);
-                  const isSubmitted = order.status === 'SUBMITTED';
+              {/* MOBILE & TABLET LIST (< lg): Pure white, hairline #EAE8E5 dividers, full-row tappable */}
+              <div className="divide-y divide-[#EAE8E5] bg-white lg:hidden">
+                {filteredOrders.map((order) => {
+                  const progress = formatPhotoProgress(order);
+                  const shortProduct = getShortProductName(order.products?.name);
+                  const channelLabel = normalizeChannel(order.channel);
 
                   return (
-                    <div
+                    <button
                       key={order.id}
-                      className={`p-4 transition-colors ${
-                        isSubmitted
-                          ? 'border-l-4 border-l-yimory-coral bg-yimory-coral-soft/35'
-                          : ''
+                      type="button"
+                      onClick={() => setSelectedOrderCode(order.order_code)}
+                      className={`flex w-full items-center gap-3 px-4 text-left transition-colors hover:bg-[#FAF9F7] active:bg-[#F3F1EE] ${
+                        compactView ? 'min-h-[60px] py-3' : 'min-h-[82px] py-3.5'
                       }`}
                     >
-                      {/* ส่วนสำคัญมองเห็นทันที: ชื่อลูกค้า, รหัส, วันที่เปิดงาน, สถานะ, จำนวนรูป */}
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            {isSubmitted && (
-                              <span
-                                className="relative flex h-3 w-3 shrink-0"
-                                title="ลูกค้าส่งรูปเข้ามาแล้ว"
-                              >
-                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-yimory-coral opacity-75" />
-                                <span className="relative inline-flex h-3 w-3 rounded-full bg-yimory-coral" />
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setSelectedOrderCode(order.order_code)}
-                              className="text-base font-semibold text-yimory-ink underline-offset-4 hover:text-yimory-coral hover:underline"
-                            >
-                              {order.order_code}
-                            </button>
-                            <span className="inline-flex items-center rounded-md bg-yimory-sand px-2 py-0.5 text-xs font-semibold text-yimory-ink">
-                              {order.channel}
+                      {/* Left: Symbolic Product Icon (48px, hidden in compact view & ultra-narrow <350px) */}
+                      {!compactView && (
+                        <ProductSymbolIcon
+                          slug={order.products?.slug}
+                          layoutType={order.products?.layout_type}
+                          name={order.products?.name}
+                          className="hidden h-12 w-12 min-[350px]:flex"
+                        />
+                      )}
+
+                      {/* Center: Customer Name + Short Product + Real Order Code · Channel · Date */}
+                      <div className="min-w-0 flex-1">
+                        {/* Line 1: Bold customer name 16px, truncated cleanly */}
+                        <p className="truncate text-[16px] font-bold leading-snug text-[#302D2B]">
+                          {order.customer_name || 'ไม่ระบุชื่อลูกค้า'}
+                        </p>
+
+                        {/* Line 2: Short product name */}
+                        <p className="mt-0.5 truncate text-[13.5px] font-medium leading-snug text-[#5A544F]">
+                          {shortProduct}
+                        </p>
+
+                        {/* Line 3: Order code · Channel · Date (hidden in compact view; date hides first on narrow <390px) */}
+                        {!compactView && (
+                          <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[13px] leading-tight text-[#78726D]">
+                            <span className="truncate font-mono">{order.order_code}</span>
+                            <span className="shrink-0 text-[#CFCBC6]">·</span>
+                            <span className="shrink-0 font-medium">{channelLabel}</span>
+                            <span className="hidden shrink-0 text-[#CFCBC6] min-[390px]:inline">
+                              ·
+                            </span>
+                            <span className="hidden shrink-0 whitespace-nowrap min-[390px]:inline">
+                              {formatThaiDate(order.created_at)}
                             </span>
                           </div>
-                          <p className="mt-0.5 truncate text-base font-medium text-yimory-brown">
-                            {order.customer_name || 'ไม่ระบุชื่อลูกค้า'}
-                          </p>
-                          {order.products?.name && (
-                            <div className="mt-1">
-                              <span className="inline-flex max-w-full items-center gap-1 rounded-lg border border-yimory-coral/25 bg-yimory-coral-soft/60 px-2.5 py-0.5 text-xs font-semibold text-yimory-brown">
-                                <span className="shrink-0" aria-hidden="true">🖼️</span>
-                                <span className="truncate">{order.products.name}</span>
-                              </span>
-                            </div>
-                          )}
-                          <p className="mt-1.5 inline-flex items-center gap-1 text-xs text-yimory-muted">
-                            <Calendar className="h-3.5 w-3.5" />
-                            เปิดงาน: {formatThaiDate(order.created_at)}
-                            {order.submitted_at
-                              ? ` • ส่งรูป: ${formatThaiDate(order.submitted_at)}`
-                              : ''}
-                          </p>
-                          {(order.field_values?.shipping_name ||
-                            order.field_values?.shipping_phone ||
-                            order.field_values?.shipping_address) && (
-                            <div className="mt-1.5 rounded-lg border border-emerald-200/80 bg-emerald-50/60 px-2.5 py-1.5 text-xs text-emerald-950">
-                              <span className="font-semibold">
-                                📦 {order.field_values?.shipping_name || '-'}{' '}
-                                {order.field_values?.shipping_phone
-                                  ? `(${order.field_values.shipping_phone})`
-                                  : ''}
-                              </span>
-                              {order.field_values?.shipping_address && (
-                                <p className="mt-0.5 line-clamp-2 text-[11px] text-emerald-900/80">
-                                  {order.field_values.shipping_address}
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex shrink-0 flex-col items-end gap-1.5">
-                          {isSubmitted ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-yimory-coral px-3 py-1 text-xs font-semibold text-white shadow-sm">
-                              <BellRing className="h-3.5 w-3.5" />
-                              ส่งรูปแล้ว!
-                            </span>
-                          ) : (
-                            <StatusBadge status={order.status} />
-                          )}
-                          <span
-                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                              order.upload_count > 0
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-yimory-sand text-yimory-ink'
-                            }`}
-                          >
-                            {isUnlimitedPairProduct(order.products)
-                              ? order.upload_count > 0
-                                ? `${order.upload_count} รูป (฿${calculateFrame4x6Summary(order.upload_count, order.products).promoPrice.toLocaleString('th-TH')})`
-                                : 'รอส่งรูป (ไม่จำกัด)'
-                              : `รูป ${order.upload_count}/${order.total_slots}`}
-                          </span>
-                        </div>
+                        )}
                       </div>
 
-                      {/* ปุ่มใช้งานบ่อย (ใหญ่ กดง่าย) */}
-                      <div className="mt-3 flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={!rowLinkPath}
-                          onClick={() => void handleCopyRowLink(order)}
-                          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border px-3.5 py-2.5 text-sm font-medium transition-all duration-150 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-40 ${
-                            isRowCopied
-                              ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                              : 'border-yimory-coral/50 bg-yimory-coral-soft text-yimory-coral'
+                      {/* Right: Single Status Badge + Photo Count (never collides with customer name) */}
+                      <div className="flex shrink-0 flex-col items-end justify-center gap-1.5 pl-1">
+                        <StatusBadge status={order.status} compact />
+                        <span
+                          className={`text-xs font-semibold tabular-nums ${
+                            progress.isComplete ? 'text-[#146145]' : 'text-[#78726D]'
                           }`}
                         >
-                          {isRowCopied ? (
-                            <>
-                              <Check className="h-4 w-4" />
-                              คัดลอกแล้ว
-                            </>
-                          ) : (
-                            <>
-                              <Link2 className="h-4 w-4" />
-                              คัดลอกลิงก์
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedOrderCode(order.order_code)}
-                          className="btn-secondary flex-1 px-3.5 py-2.5 text-sm"
-                        >
-                          <Eye className="h-4 w-4" />
-                          ดูรายละเอียด
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedMobileIds((prev) => ({
-                              ...prev,
-                              [order.id]: !prev[order.id],
-                            }))
-                          }
-                          aria-label={isExpanded ? 'ซ่อนรายละเอียดเพิ่มเติม' : 'ขยายรายละเอียดเพิ่มเติม'}
-                          className="inline-flex items-center justify-center rounded-full border border-yimory-border bg-yimory-bg px-3 py-2.5 text-sm font-medium text-yimory-muted transition active:scale-[0.96]"
-                        >
-                          {isExpanded ? (
-                            <ChevronUp className="h-4 w-4" />
-                          ) : (
-                            <ChevronDown className="h-4 w-4" />
-                          )}
-                        </button>
+                          {progress.text}
+                        </span>
                       </div>
-
-                      {/* ส่วน Expand เพิ่มเติม (สินค้า, เปลี่ยนสถานะ, Export ZIP) */}
-                      {isExpanded && (
-                        <div className="mt-3 space-y-3 rounded-xl border border-yimory-border/80 bg-yimory-bg/70 p-3.5 text-sm">
-                          <div>
-                            <p className="font-medium text-yimory-ink">
-                              {order.products?.name ?? '-'}
-                            </p>
-                            <p className="mt-0.5 text-xs text-yimory-muted">
-                              {Object.entries(order.selected_variant ?? {})
-                                .filter(([k]) => !k.startsWith('_'))
-                                .map(([, v]) => v)
-                                .join(' • ')}
-                              {order.external_ref ? ` • Ref: ${order.external_ref}` : ''}
-                            </p>
-                            <p className="mt-0.5 text-xs text-yimory-muted">
-                              สร้างเมื่อ{' '}
-                              {new Date(order.created_at).toLocaleDateString('th-TH', {
-                                day: '2-digit',
-                                month: 'short',
-                                year: '2-digit',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </p>
-                          </div>
-
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            <WarmSelect
-                              disabled={updatingStatusCode === order.order_code}
-                              value={order.status}
-                              title={`เปลี่ยนสถานะ ${order.order_code}`}
-                              compact
-                              onChange={(val) =>
-                                void handleStatusChange(
-                                  order.order_code,
-                                  val as OrderStatus,
-                                )
-                              }
-                              options={ALL_STATUSES.map((st) => ({
-                                value: st,
-                                label: ORDER_STATUS_META[st].label,
-                              }))}
-                            />
-                            <button
-                              type="button"
-                              disabled={order.upload_count === 0 || Boolean(exportingCode)}
-                              onClick={() => void handleExportZip(order.order_code)}
-                              className="btn-primary w-full py-2.5 text-sm"
-                            >
-                              {isExporting ? (
-                                <>
-                                  <Loader2 className="h-4 w-4 animate-spin" />
-                                  {exportProgress}
-                                </>
-                              ) : (
-                                <>
-                                  <Download className="h-4 w-4" />
-                                  Export ZIP ({order.upload_count} รูป)
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
 
-              {/* Desktop View: Full Table */}
-              <div className="hidden overflow-x-auto lg:block">
-                <table className="w-full min-w-[900px] text-left text-sm sm:text-base">
-                <thead className="border-b border-yimory-border bg-yimory-bg/80 text-xs sm:text-sm uppercase tracking-wider text-yimory-muted">
-                  <tr>
-                    <th className="px-4 py-3.5 font-semibold">ออเดอร์</th>
-                    <th className="px-4 py-3.5 font-semibold">สินค้า</th>
-                    <th className="px-4 py-3.5 font-semibold">ลูกค้า / ช่องทาง</th>
-                    <th className="px-4 py-3.5 font-semibold">รูปภาพ</th>
-                    <th className="px-4 py-3.5 font-semibold">สถานะ</th>
-                    <th className="px-4 py-3.5 text-right font-semibold">ลิงก์ / จัดการ / Export</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-yimory-border/70">
-                  {orders.map((order) => {
-                    const isExporting = exportingCode === order.order_code;
-                    const rowLinkPath = order.upload_link_path || cachedLinks[order.order_code];
-                    const isRowCopied = copiedRowCode === order.order_code;
-                    const isSubmitted = order.status === 'SUBMITTED';
-                    return (
-                      <tr
-                        key={order.id}
-                        className={
-                          isSubmitted
-                            ? 'bg-yimory-coral-soft/35 hover:bg-yimory-coral-soft/55'
-                            : 'hover:bg-yimory-bg/40'
-                        }
-                      >
-                        <td className="px-4 py-4 align-top">
-                          <div className="flex items-center gap-2">
-                            {isSubmitted && (
-                              <span
-                                className="relative flex h-3 w-3 shrink-0"
-                                title="ลูกค้าส่งรูปเข้ามาแล้ว"
-                              >
-                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-yimory-coral opacity-75" />
-                                <span className="relative inline-flex h-3 w-3 rounded-full bg-yimory-coral" />
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setSelectedOrderCode(order.order_code)}
-                              className="text-base font-semibold text-yimory-ink underline-offset-4 transition hover:text-yimory-coral hover:underline"
-                            >
-                              {order.order_code}
-                            </button>
-                          </div>
-                          <div className="mt-1 inline-flex items-center gap-1 text-xs text-yimory-muted">
-                            <Calendar className="h-3.5 w-3.5" />
-                            เปิดงาน: {formatThaiDate(order.created_at)}
-                          </div>
-                          {order.submitted_at && (
-                            <div className="mt-0.5 text-xs font-medium text-yimory-coral">
-                              ส่งรูป: {formatThaiDateTime(order.submitted_at)}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-4 py-4 align-top">
-                          <div className="text-sm font-medium text-yimory-ink">
-                            {order.products?.name ?? '-'}
-                          </div>
-                          <div className="mt-0.5 text-xs text-yimory-muted">
-                            {Object.entries(order.selected_variant ?? {})
-                              .filter(([k]) => !k.startsWith('_'))
-                              .map(([, v]) => v)
-                              .join(' • ')}
-                          </div>
-                        </td>
-                        <td className="px-4 py-4 align-top">
-                          <div className="text-sm font-semibold text-yimory-ink">
-                            {order.customer_name || '-'}
-                          </div>
-                          <div className="mt-0.5 text-xs text-yimory-muted">
-                            <span className="inline-flex items-center rounded-md bg-yimory-sand px-1.5 py-0.5 font-medium text-yimory-ink">
-                              {order.channel}
-                            </span>
-                            {order.external_ref ? ` • ${order.external_ref}` : ''}
-                          </div>
-                          {(order.field_values?.shipping_name ||
-                            order.field_values?.shipping_phone ||
-                            order.field_values?.shipping_address) && (
-                            <div className="mt-1.5 max-w-[240px] rounded-lg border border-emerald-200/80 bg-emerald-50/60 px-2 py-1 text-[11px] leading-snug text-emerald-950">
-                              <div className="font-semibold">
-                                📦 {order.field_values?.shipping_name || '-'}{' '}
-                                {order.field_values?.shipping_phone
-                                  ? `(${order.field_values.shipping_phone})`
-                                  : ''}
+              {/* Mobile Compact Mode Toggle at bottom of list */}
+              <div className="flex items-center justify-between border-t border-[#EAE8E5] bg-[#FAF9F7] px-4 py-3 text-xs text-[#78726D] lg:hidden">
+                <span>แสดง {filteredOrders.length} ออเดอร์</span>
+                <button
+                  type="button"
+                  onClick={toggleCompactView}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 font-semibold text-[#302D2B] hover:text-[#C65137]"
+                >
+                  {compactView ? (
+                    <>
+                      <LayoutList className="h-3.5 w-3.5" />
+                      กลับเป็นมุมมองปกติ
+                    </>
+                  ) : (
+                    <>
+                      <Rows3 className="h-3.5 w-3.5" />
+                      สลับเป็นมุมมองแบบย่อ
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* DESKTOP TABLE (lg+): ลูกค้า / สินค้า / รูปที่ได้รับ / สถานะ / วันที่เปิดงาน + Actions */}
+              <div className="hidden px-6 pt-3 lg:block">
+                <div className="overflow-visible rounded-2xl border border-[#EAE8E5] bg-white">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-[#EAE8E5] bg-[#FAF9F7] text-xs font-semibold text-[#78726D]">
+                      <tr>
+                        <th className="px-4 py-3.5">ลูกค้า</th>
+                        <th className="px-4 py-3.5">สินค้า</th>
+                        <th className="px-4 py-3.5">รูปที่ได้รับ</th>
+                        <th className="px-4 py-3.5">สถานะ</th>
+                        <th className="px-4 py-3.5">วันที่เปิดงาน</th>
+                        <th className="px-4 py-3.5 text-right">จัดการ</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EAE8E5]">
+                      {filteredOrders.map((order) => {
+                        const progress = formatPhotoProgress(order);
+                        const rowLinkPath = order.upload_link_path || cachedLinks[order.order_code];
+                        const isRowCopied = copiedRowCode === order.order_code;
+                        const isExporting = exportingCode === order.order_code;
+                        const menuOpen = desktopRowMenuId === order.id;
+
+                        return (
+                          <tr
+                            key={order.id}
+                            onClick={() => setSelectedOrderCode(order.order_code)}
+                            className="cursor-pointer transition-colors hover:bg-[#FAF9F7]"
+                          >
+                            {/* ลูกค้า */}
+                            <td className="px-4 py-3.5">
+                              <div className="flex items-center gap-3">
+                                <ProductSymbolIcon
+                                  slug={order.products?.slug}
+                                  layoutType={order.products?.layout_type}
+                                  name={order.products?.name}
+                                  className="h-11 w-11"
+                                />
+                                <div className="min-w-0">
+                                  <p className="max-w-[220px] truncate text-[15px] font-bold text-[#302D2B]">
+                                    {order.customer_name || 'ไม่ระบุชื่อลูกค้า'}
+                                  </p>
+                                  <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#78726D]">
+                                    <span className="font-mono">{order.order_code}</span>
+                                    <span>·</span>
+                                    <span className="font-semibold">
+                                      {normalizeChannel(order.channel)}
+                                    </span>
+                                  </p>
+                                </div>
                               </div>
-                              {order.field_values?.shipping_address && (
-                                <div className="line-clamp-2 text-emerald-900/80">
-                                  {order.field_values.shipping_address}
+                            </td>
+
+                            {/* สินค้า */}
+                            <td className="px-4 py-3.5">
+                              <p className="max-w-[220px] truncate font-medium text-[#302D2B]">
+                                {getShortProductName(order.products?.name)}
+                              </p>
+                              {Object.entries(order.selected_variant ?? {}).filter(
+                                ([k]) => !k.startsWith('_'),
+                              ).length > 0 && (
+                                <p className="mt-0.5 max-w-[220px] truncate text-xs text-[#78726D]">
+                                  {Object.entries(order.selected_variant ?? {})
+                                    .filter(([k]) => !k.startsWith('_'))
+                                    .map(([, v]) => v)
+                                    .join(' · ')}
+                                </p>
+                              )}
+                            </td>
+
+                            {/* รูปที่ได้รับ */}
+                            <td className="px-4 py-3.5">
+                              <span
+                                className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ${
+                                  progress.isComplete
+                                    ? 'bg-[#E5F6ED] text-[#146145]'
+                                    : 'bg-[#F5F3F0] text-[#5A544F]'
+                                }`}
+                              >
+                                {progress.text}
+                              </span>
+                            </td>
+
+                            {/* สถานะ */}
+                            <td className="px-4 py-3.5">
+                              <StatusBadge status={order.status} compact />
+                            </td>
+
+                            {/* วันที่เปิดงาน */}
+                            <td className="px-4 py-3.5 text-xs text-[#5A544F] tabular-nums">
+                              <div>{formatThaiDate(order.created_at)}</div>
+                              {order.submitted_at && (
+                                <div className="mt-0.5 text-[11px] font-medium text-[#146145]">
+                                  ส่งรูป {formatThaiDate(order.submitted_at)}
                                 </div>
                               )}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-4 py-4 align-top">
-                          <span
-                            className={`inline-flex items-center rounded-full px-3 py-1 text-sm font-semibold ${
-                              order.upload_count >= order.required_slots && order.required_slots > 0
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-yimory-sand text-yimory-ink'
-                            }`}
-                          >
-                            {isUnlimitedPairProduct(order.products)
-                              ? order.upload_count > 0
-                                ? `${order.upload_count} รูป (฿${calculateFrame4x6Summary(order.upload_count, order.products).promoPrice.toLocaleString('th-TH')})`
-                                : '0 รูป (ไม่จำกัด)'
-                              : `${order.upload_count}/${order.total_slots}`}
-                          </span>
-                        </td>
-                        <td className="px-4 py-4 align-top">
-                          <div className="flex flex-col gap-2">
-                            {isSubmitted ? (
-                              <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-yimory-coral px-3 py-1 text-xs sm:text-sm font-semibold text-white shadow-sm">
-                                <BellRing className="h-3.5 w-3.5" />
-                                ส่งรูปแล้ว!
-                              </span>
-                            ) : (
-                              <StatusBadge status={order.status} />
-                            )}
-                            <WarmSelect
-                              disabled={updatingStatusCode === order.order_code}
-                              value={order.status}
-                              title={`เปลี่ยนสถานะ ${order.order_code}`}
-                              compact
-                              className="w-40"
-                              onChange={(val) =>
-                                void handleStatusChange(
-                                  order.order_code,
-                                  val as OrderStatus,
-                                )
-                              }
-                              options={ALL_STATUSES.map((st) => ({
-                                value: st,
-                                label: ORDER_STATUS_META[st].label,
-                              }))}
-                            />
-                          </div>
-                        </td>
-                        <td className="px-4 py-4 text-right align-top">
-                          <div className="inline-flex flex-wrap items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              disabled={!rowLinkPath}
-                              title={
-                                rowLinkPath
-                                  ? 'คัดลอกลิงก์ส่งให้ลูกค้า'
-                                  : 'ออเดอร์เก่าก่อนอัปเดต (ไม่มีลิงก์บันทึกไว้)'
-                              }
-                              onClick={() => void handleCopyRowLink(order)}
-                              className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium transition-all duration-150 hover:scale-[1.02] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-40 ${
-                                isRowCopied
-                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                                  : 'border-yimory-coral/50 bg-yimory-coral-soft text-yimory-coral hover:bg-yimory-coral hover:text-white'
-                              }`}
+                            </td>
+
+                            {/* ทางลัดคัดลอกลิงก์ + เมนูจัดการ */}
+                            <td
+                              className="px-4 py-3.5 text-right"
+                              onClick={(e) => e.stopPropagation()}
                             >
-                              {isRowCopied ? (
-                                <>
-                                  <Check className="h-4 w-4" />
-                                  คัดลอกแล้ว
-                                </>
-                              ) : (
-                                <>
-                                  <Link2 className="h-4 w-4" />
-                                  คัดลอกลิงก์
-                                </>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setSelectedOrderCode(order.order_code)}
-                              className="btn-secondary px-3.5 py-2 text-sm"
-                            >
-                              <Eye className="h-4 w-4" />
-                              ดูรายละเอียด
-                            </button>
-                            <button
-                              type="button"
-                              disabled={order.upload_count === 0 || Boolean(exportingCode)}
-                              onClick={() => void handleExportZip(order.order_code)}
-                              className="btn-secondary px-3.5 py-2 text-sm"
-                            >
-                              {isExporting ? (
-                                <>
-                                  <Loader2 className="h-4 w-4 animate-spin text-yimory-coral" />
-                                  {exportProgress}
-                                </>
-                              ) : (
-                                <>
-                                  <Download className="h-4 w-4" />
-                                  ZIP
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={!rowLinkPath}
+                                  onClick={() => void handleCopyRowLink(order)}
+                                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 ${
+                                    isRowCopied
+                                      ? 'border-[#C5E9D6] bg-[#E5F6ED] text-[#146145]'
+                                      : 'border-[#EAE8E5] bg-white text-[#302D2B] hover:border-[#C65137]/50 hover:text-[#C65137]'
+                                  }`}
+                                >
+                                  {isRowCopied ? (
+                                    <>
+                                      <Check className="h-3.5 w-3.5" />
+                                      คัดลอกแล้ว
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Link2 className="h-3.5 w-3.5" />
+                                      คัดลอกลิงก์
+                                    </>
+                                  )}
+                                </button>
+
+                                <div className="relative">
+                                  <button
+                                    type="button"
+                                    aria-label={`เมนูจัดการออเดอร์ ${order.order_code}`}
+                                    onClick={() =>
+                                      setDesktopRowMenuId((cur) =>
+                                        cur === order.id ? null : order.id,
+                                      )
+                                    }
+                                    className="flex h-9 w-9 items-center justify-center rounded-full border border-[#EAE8E5] bg-white text-[#5A544F] transition hover:bg-[#F5F3F0] hover:text-[#302D2B]"
+                                  >
+                                    <MoreHorizontal className="h-4 w-4" />
+                                  </button>
+
+                                  {menuOpen && (
+                                    <div className="absolute right-0 top-full z-40 mt-1.5 w-48 overflow-hidden rounded-xl border border-[#EAE8E5] bg-white p-1.5 text-left shadow-xl">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setDesktopRowMenuId(null);
+                                          setSelectedOrderCode(order.order_code);
+                                        }}
+                                        className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-2.5 text-xs font-semibold text-[#302D2B] hover:bg-[#F7F6F4]"
+                                      >
+                                        <Eye className="h-3.5 w-3.5 text-[#78726D]" />
+                                        เปิดรายละเอียด
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={order.upload_count === 0 || Boolean(exportingCode)}
+                                        onClick={() => {
+                                          setDesktopRowMenuId(null);
+                                          void handleExportZip(order.order_code);
+                                        }}
+                                        className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-2.5 text-xs font-semibold text-[#302D2B] hover:bg-[#F7F6F4] disabled:opacity-40"
+                                      >
+                                        {isExporting ? (
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C65137]" />
+                                        ) : (
+                                          <Download className="h-3.5 w-3.5 text-[#78726D]" />
+                                        )}
+                                        ดาวน์โหลด ZIP ({order.upload_count})
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </>
           )}
-          </div>
-        </ScrollReveal>
-        </>
-        )}
-      </main>
+        </main>
+      )}
 
-      {/* Mobile Floating Bottom Navigation Dock */}
+      {/* =====================================================================
+          5. MOBILE BOTTOM NAVIGATION BAR (ออเดอร์ / สรุปยอด / สินค้า / ติดลายน้ำ)
+             With safe-area inset bottom padding
+         ===================================================================== */}
       <nav
-        aria-label="แถบเมนูล่างสำหรับมือถือ"
-        className="fixed inset-x-0 bottom-0 z-40 px-4 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-2 pointer-events-none md:hidden"
+        aria-label="แถบนำทางด้านล่าง"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[#EAE8E5] bg-white/95 backdrop-blur-md pb-[max(0.35rem,env(safe-area-inset-bottom))] md:hidden"
       >
-        <div className="pointer-events-auto mx-auto grid max-w-md grid-cols-3 items-center gap-1 rounded-full border border-white/10 bg-[#141C2B]/95 p-1.5 shadow-[0_12px_32px_rgba(20,28,43,0.32)] backdrop-blur-md">
+        <div className="mx-auto grid max-w-lg grid-cols-4">
           <button
             type="button"
             onClick={() => {
               setActiveTab('orders');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className={`relative flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold transition-all duration-200 active:scale-95 ${
-              activeTab === 'orders'
-                ? 'bg-white text-[#141C2B] shadow-sm'
-                : 'text-slate-300 hover:text-white'
+            className={`relative flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-semibold transition ${
+              activeTab === 'orders' ? 'text-[#C65137]' : 'text-[#78726D]'
             }`}
           >
-            <ClipboardList className="h-4 w-4" />
+            <span className="relative">
+              <ClipboardList className="h-5 w-5" />
+              {storeSubmittedCount > 0 && (
+                <span className="absolute -right-2 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#C65137] px-1 text-[9px] font-bold text-white">
+                  {storeSubmittedCount > 99 ? '99+' : storeSubmittedCount}
+                </span>
+              )}
+            </span>
             <span>ออเดอร์</span>
-            {submittedCount > 0 && (
-              <span className="rounded-full bg-yimory-coral px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                {submittedCount}
-              </span>
-            )}
           </button>
 
           <button
@@ -1283,43 +1641,165 @@ export function AdminPage() {
               setActiveTab('bill');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold transition-all duration-200 active:scale-95 ${
-              activeTab === 'bill'
-                ? 'bg-white text-[#141C2B] shadow-sm'
-                : 'text-slate-300 hover:text-white'
+            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-semibold transition ${
+              activeTab === 'bill' ? 'text-[#C65137]' : 'text-[#78726D]'
             }`}
           >
-            <Receipt className="h-4 w-4" />
+            <Receipt className="h-5 w-5" />
             <span>สรุปยอด</span>
           </button>
 
           <button
             type="button"
-            onClick={() => {
-              setCreatedLink(null);
-              setShowCreateModal(true);
-            }}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-yimory-coral px-3 py-2 text-xs font-semibold text-white shadow-sm transition-all duration-200 hover:bg-yimory-coral-hover active:scale-95"
+            onClick={() => setShowVariantsModal(true)}
+            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-semibold transition ${
+              showVariantsModal ? 'text-[#C65137]' : 'text-[#78726D]'
+            }`}
           >
-            <Plus className="h-4 w-4" />
-            <span>เปิดงาน</span>
+            <Package className="h-5 w-5" />
+            <span>สินค้า</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowWatermarkModal(true)}
+            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-semibold transition ${
+              showWatermarkModal ? 'text-[#C65137]' : 'text-[#78726D]'
+            }`}
+          >
+            <Stamp className="h-5 w-5" />
+            <span>ติดลายน้ำ</span>
           </button>
         </div>
       </nav>
 
-      {/* Admin Order Detail Drawer */}
+      {/* =====================================================================
+          OTHER STATUS PICKER SHEET ("อื่น ๆ" Tab)
+         ===================================================================== */}
+      {showOtherStatusPicker && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#302D2B]/40 backdrop-blur-[2px] sm:items-center sm:p-4"
+          onClick={() => setShowOtherStatusPicker(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="เลือกสถานะอื่น ๆ"
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
+              <div className="h-1 w-10 rounded-full bg-[#DEDBD7]" />
+            </div>
+            <div className="flex items-center justify-between border-b border-[#EAE8E5] px-5 py-3.5">
+              <h2 className="text-base font-bold text-[#302D2B]">สถานะอื่น ๆ</h2>
+              <button
+                type="button"
+                onClick={() => setShowOtherStatusPicker(false)}
+                aria-label="ปิด"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-[#78726D] hover:bg-[#F5F3F0]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="divide-y divide-[#EAE8E5] px-2 py-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              {OTHER_STATUSES.map((st) => {
+                const active = statusFilter === st;
+                const count = scopedStatusCounts[st] ?? 0;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(st);
+                      setShowOtherStatusPicker(false);
+                    }}
+                    className={`flex min-h-[48px] w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left transition ${
+                      active ? 'bg-[#FDF6F4]' : 'hover:bg-[#FAF9F7]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <StatusBadge status={st} compact />
+                      <span className="text-sm font-medium text-[#302D2B]">
+                        {ORDER_STATUS_META[st].label}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-[#78726D] tabular-nums">
+                        {count}
+                      </span>
+                      {active && <Check className="h-4 w-4 text-[#C65137]" />}
+                    </div>
+                  </button>
+                );
+              })}
+              {isOtherStatusSelected && (
+                <div className="pt-2 px-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter('ALL');
+                      setShowOtherStatusPicker(false);
+                    }}
+                    className="flex min-h-[44px] w-full items-center justify-center rounded-full border border-[#EAE8E5] text-sm font-semibold text-[#5A544F] hover:bg-[#F7F6F4]"
+                  >
+                    กลับไปดูทั้งหมด
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          FILTER SHEET (Status + Channel + Product + Sort)
+         ===================================================================== */}
+      {showFilterSheet && (
+        <AdminOrdersFilterSheet
+          statusFilter={statusFilter}
+          channelFilter={channelFilter}
+          productFilter={productFilter}
+          sortBy={sortBy}
+          products={products}
+          statusCounts={scopedStatusCounts}
+          totalMatchingCount={filteredOrders.length}
+          onChangeStatus={setStatusFilter}
+          onChangeChannel={setChannelFilter}
+          onChangeProduct={setProductFilter}
+          onChangeSort={setSortBy}
+          onResetAll={resetAllFilters}
+          onClose={() => setShowFilterSheet(false)}
+        />
+      )}
+
+      {/* =====================================================================
+          ORDER DETAIL BOTTOM SHEET / RIGHT DRAWER
+         ===================================================================== */}
       {selectedOrderCode && session?.access_token && (
         <AdminOrderDetailDrawer
           jwt={session.access_token}
           orderCode={selectedOrderCode}
+          uploadLinkPath={
+            selectedOrderItem?.upload_link_path || cachedLinks[selectedOrderCode] || null
+          }
           exporting={exportingCode === selectedOrderCode}
           exportProgress={exportProgress}
           updatingStatus={updatingStatusCode === selectedOrderCode}
           onClose={() => setSelectedOrderCode(null)}
+          onCopyUploadLink={
+            selectedOrderItem
+              ? () => handleCopyRowLink(selectedOrderItem)
+              : undefined
+          }
           onStatusChange={handleStatusChange}
           onExportZip={handleExportZip}
           onDeleted={(deletedCode, mode) => {
             if (mode === 'full') {
+              const target = orders.find((o) => o.order_code === deletedCode);
+              if (target?.status === 'SUBMITTED') {
+                setStoreSubmittedCount((c) => Math.max(0, c - 1));
+              }
               setOrders((prev) => prev.filter((o) => o.order_code !== deletedCode));
             } else {
               setOrders((prev) =>
@@ -1364,34 +1844,28 @@ export function AdminPage() {
       {/* Create Order Modal */}
       {showCreateModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-yimory-ink/40 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#302D2B]/40 backdrop-blur-[2px] sm:items-center sm:p-4"
           onClick={() => setShowCreateModal(false)}
         >
           <div
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-xl"
+            className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-6 shadow-xl sm:rounded-3xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-lg font-medium text-yimory-ink">สร้างออเดอร์ใหม่</h2>
+              <h2 className="text-lg font-bold text-[#302D2B]">สร้างออเดอร์ใหม่</h2>
               <button
                 type="button"
                 onClick={() => setShowCreateModal(false)}
-                className="rounded-full p-1.5 text-yimory-muted hover:bg-yimory-sand"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-[#78726D] hover:bg-[#F5F3F0]"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <form
-              onSubmit={async (e) => {
-                await handleCreateOrder(e);
-                setShowCreateModal(false);
-              }}
-              className="space-y-4"
-            >
+            <form onSubmit={handleCreateOrder} className="space-y-4">
               <div>
                 <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium text-yimory-ink">
+                  <label className="text-xs font-semibold text-[#302D2B]">
                     สินค้า (Template)
                   </label>
                   <button
@@ -1400,7 +1874,7 @@ export function AdminPage() {
                       setShowCreateModal(false);
                       setShowVariantsModal(true);
                     }}
-                    className="text-xs font-semibold text-yimory-coral hover:underline"
+                    className="text-xs font-semibold text-[#C65137] hover:underline"
                   >
                     + เพิ่มสินค้า / แก้ราคา
                   </button>
@@ -1418,9 +1892,9 @@ export function AdminPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block text-sm font-medium text-yimory-ink">
+                  <label className="mb-1.5 block text-sm font-semibold text-[#302D2B]">
                     ช่องทางสั่งซื้อ
                   </label>
                   <WarmSelect
@@ -1434,29 +1908,26 @@ export function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-sm font-medium text-yimory-ink">
-                    รหัสออเดอร์ (เว้นว่างให้ระบบรันอัตโนมัติ)
+                  <label className="mb-1.5 block text-sm font-semibold text-[#302D2B]">
+                    รหัสออเดอร์ (เว้นว่างให้รันอัตโนมัติ)
                   </label>
                   <input
                     type="text"
                     value={newOrderCode}
                     onChange={(e) => setNewOrderCode(e.target.value)}
-                    placeholder={`อัตโนมัติ เช่น ${buildPreviewOrderCodePrefix(
+                    placeholder={`เช่น ${buildPreviewOrderCodePrefix(
                       selectedCreateProduct,
                       newOrderDate,
                       preselectVariants ? newSelectedVariant.frame_color : undefined,
                     )}`}
                     className="input-minimal font-mono text-sm"
                   />
-                  <p className="mt-1 text-[11px] text-yimory-muted">
-                    ระบบสร้างรหัสอัตโนมัติตามเดือน/สินค้า/สีกรอบ (W=ขาว, N=ไม้) และรีเซ็ต -0001 ทุกเดือน
-                  </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block text-sm font-medium text-yimory-ink">
+                  <label className="mb-1.5 block text-sm font-semibold text-[#302D2B]">
                     วันที่เปิดงาน
                   </label>
                   <input
@@ -1467,7 +1938,7 @@ export function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-sm font-medium text-yimory-ink">
+                  <label className="mb-1.5 block text-sm font-semibold text-[#302D2B]">
                     ชื่อลูกค้า (ไม่บังคับ)
                   </label>
                   <input
@@ -1481,7 +1952,7 @@ export function AdminPage() {
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-yimory-ink">
+                <label className="mb-1.5 block text-xs font-semibold text-[#302D2B]">
                   อ้างอิงภายนอก (เลข Shopee / ชื่อเฟซบุ๊ก)
                 </label>
                 <input
@@ -1493,20 +1964,24 @@ export function AdminPage() {
                 />
               </div>
 
-              {/* Initial Frame Count Picker (เฉพาะสินค้ากรอบขาว 4×6 นิ้ว — แอดมินเลือกจำนวนตั้งต้นให้ลูกค้า และลูกค้าแก้เองทีหลังได้) */}
+              {/* Initial Frame Count Picker (4×6 unlimited pairs) */}
               {isUnlimitedPairProduct(selectedCreateProduct) && (
-                <div className="rounded-2xl border border-yimory-coral/35 bg-yimory-coral-soft/40 p-4 space-y-3">
+                <div className="rounded-2xl border border-[#C65137]/30 bg-[#FDF6F4] p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <p className="text-sm font-semibold text-yimory-ink">
+                      <p className="text-sm font-bold text-[#302D2B]">
                         จำนวนกรอบตั้งต้นที่ลูกค้าสั่ง
                       </p>
-                      <p className="text-xs text-yimory-muted">
-                        เปิดหน้ามาจะได้จำนวนช่องนี้ทันที (ลูกค้าสามารถกดเพิ่ม/ลดเองได้ภายหลัง)
+                      <p className="text-xs text-[#78726D]">
+                        เปิดหน้ามาจะได้จำนวนช่องนี้ทันที (ลูกค้าเพิ่ม/ลดเองได้ภายหลัง)
                       </p>
                     </div>
-                    <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-bold text-yimory-coral shadow-sm tabular-nums">
-                      ฿{calculateFrame4x6Summary(newInitialFrameCount, selectedCreateProduct).promoPrice.toLocaleString('th-TH')}
+                    <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-bold text-[#C65137] shadow-sm tabular-nums">
+                      ฿
+                      {calculateFrame4x6Summary(
+                        newInitialFrameCount,
+                        selectedCreateProduct,
+                      ).promoPrice.toLocaleString('th-TH')}
                     </span>
                   </div>
 
@@ -1519,10 +1994,10 @@ export function AdminPage() {
                           key={cnt}
                           type="button"
                           onClick={() => setNewInitialFrameCount(cnt)}
-                          className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                          className={`min-h-[38px] rounded-full border px-3 text-xs font-semibold transition active:scale-95 ${
                             active
-                              ? 'border-yimory-coral bg-yimory-coral text-white shadow-sm'
-                              : 'border-yimory-border bg-white text-yimory-ink hover:border-yimory-coral/60'
+                              ? 'border-[#C65137] bg-[#C65137] text-white'
+                              : 'border-[#EAE8E5] bg-white text-[#302D2B] hover:border-[#C65137]/60'
                           }`}
                         >
                           {cnt} กรอบ (฿{price.toLocaleString('th-TH')})
@@ -1532,7 +2007,7 @@ export function AdminPage() {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <label className="text-xs font-medium text-yimory-muted">
+                    <label className="text-xs font-medium text-[#78726D]">
                       หรือระบุจำนวนกรอบเอง (เป็นคู่):
                     </label>
                     <input
@@ -1551,44 +2026,44 @@ export function AdminPage() {
                       }}
                       className="input-minimal w-24 bg-white py-1.5 text-center text-sm font-semibold tabular-nums"
                     />
-                    <span className="text-xs text-yimory-muted">กรอบ</span>
+                    <span className="text-xs text-[#78726D]">กรอบ</span>
                   </div>
                 </div>
               )}
 
-              {/* Optional: Admin pre-selects frame options agreed in chat */}
+              {/* Optional Pre-select Variants */}
               {selectedCreateProduct && (selectedCreateProduct.variants ?? []).length > 0 && (
-                <div className="rounded-2xl border border-yimory-border bg-yimory-bg/70 p-4">
+                <div className="rounded-2xl border border-[#EAE8E5] bg-[#FAF9F7] p-4">
                   <label className="flex cursor-pointer items-start gap-2.5">
                     <input
                       type="checkbox"
                       checked={preselectVariants}
                       onChange={(e) => setPreselectVariants(e.target.checked)}
-                      className="mt-1 h-4 w-4 rounded border-yimory-border accent-yimory-coral"
+                      className="mt-1 h-4 w-4 rounded border-[#EAE8E5] accent-[#C65137]"
                     />
                     <div>
-                      <p className="text-sm font-semibold text-yimory-ink">
+                      <p className="text-sm font-semibold text-[#302D2B]">
                         เลือกตัวเลือกกรอบให้ลูกค้าล่วงหน้า (ตามที่ตกลงในแชท)
                       </p>
-                      <p className="text-xs text-yimory-muted">
-                        กดเลือกเฉพาะหัวข้อที่ลูกค้าตกลงไว้ในแชทได้เลย ส่วนหัวข้อไหนที่ไม่กดเลือก (ปล่อยว่าง) ลูกค้าจะเป็นคนเลือกเองค่ะ
+                      <p className="text-xs text-[#78726D]">
+                        หัวข้อไหนที่ไม่กดเลือก ลูกค้าจะเป็นคนเลือกเอง
                       </p>
                     </div>
                   </label>
 
                   {preselectVariants && (
-                    <div className="mt-4 space-y-3 border-t border-yimory-border/70 pt-3.5">
+                    <div className="mt-4 space-y-3 border-t border-[#EAE8E5] pt-3.5">
                       {selectedCreateProduct.variants.map((variant) => {
                         const chosenValue = newSelectedVariant[variant.key] ?? '';
                         return (
                           <div key={variant.key}>
                             <div className="mb-1.5 flex items-center justify-between gap-2">
-                              <label className="text-xs font-semibold text-yimory-ink">
+                              <label className="text-xs font-semibold text-[#302D2B]">
                                 {variant.label}
                               </label>
                               <span
                                 className={`text-[11px] font-medium ${
-                                  chosenValue ? 'text-emerald-700' : 'text-yimory-muted'
+                                  chosenValue ? 'text-[#146145]' : 'text-[#78726D]'
                                 }`}
                               >
                                 {chosenValue ? 'แอดมินเลือกให้แล้ว' : 'ลูกค้าเลือกเอง'}
@@ -1604,10 +2079,10 @@ export function AdminPage() {
                                     return next;
                                   })
                                 }
-                                className={`rounded-full border px-3 py-1.5 text-xs sm:text-sm font-medium transition active:scale-95 ${
+                                className={`min-h-[38px] rounded-full border px-3 text-xs font-medium transition ${
                                   !chosenValue
-                                    ? 'border-yimory-ink/50 bg-yimory-sand text-yimory-ink'
-                                    : 'border-yimory-border bg-white text-yimory-muted hover:bg-yimory-sand/60'
+                                    ? 'border-[#302D2B] bg-[#302D2B] text-white'
+                                    : 'border-[#EAE8E5] bg-white text-[#78726D]'
                                 }`}
                               >
                                 ลูกค้าเลือกเอง
@@ -1625,16 +2100,13 @@ export function AdminPage() {
                                           delete next[variant.key];
                                           return next;
                                         }
-                                        return {
-                                          ...prev,
-                                          [variant.key]: opt.value,
-                                        };
+                                        return { ...prev, [variant.key]: opt.value };
                                       })
                                     }
-                                    className={`rounded-full border px-3.5 py-1.5 text-xs sm:text-sm font-medium transition active:scale-95 ${
+                                    className={`min-h-[38px] rounded-full border px-3.5 text-xs font-medium transition ${
                                       active
-                                        ? 'border-yimory-coral bg-yimory-coral text-white shadow-sm'
-                                        : 'border-yimory-border bg-white text-yimory-ink hover:bg-yimory-sand'
+                                        ? 'border-[#C65137] bg-[#C65137] text-white'
+                                        : 'border-[#EAE8E5] bg-white text-[#302D2B]'
                                     }`}
                                   >
                                     {opt.label}
@@ -1651,7 +2123,7 @@ export function AdminPage() {
               )}
 
               <div>
-                <label className="mb-1.5 block text-sm font-medium text-yimory-ink">
+                <label className="mb-1.5 block text-sm font-semibold text-[#302D2B]">
                   หมายเหตุเบื้องต้น
                 </label>
                 <textarea
@@ -1662,7 +2134,11 @@ export function AdminPage() {
                 />
               </div>
 
-              <button type="submit" disabled={creating} className="btn-primary w-full py-2.5">
+              <button
+                type="submit"
+                disabled={creating}
+                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#C65137] px-6 text-sm font-semibold text-white shadow-sm transition hover:bg-[#AE422A] disabled:opacity-50"
+              >
                 {creating ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />

@@ -268,10 +268,16 @@ export function updateAdminProductVariants(
 
 export function fetchAdminOrders(
   jwt: string,
-  params?: { status?: string; q?: string },
-): Promise<{ admin: { email: string; display_name: string | null }; orders: AdminOrderListItem[] }> {
+  params?: { status?: string; channel?: string; productId?: string; q?: string },
+): Promise<{
+  admin: { email: string; display_name: string | null };
+  orders: AdminOrderListItem[];
+  meta?: { storeSubmittedCount: number; totalMatching: number };
+}> {
   const sp = new URLSearchParams();
   if (params?.status && params.status !== 'ALL') sp.set('status', params.status);
+  if (params?.channel && params.channel !== 'ALL') sp.set('channel', params.channel);
+  if (params?.productId && params.productId !== 'ALL') sp.set('productId', params.productId);
   if (params?.q?.trim()) sp.set('q', params.q.trim());
   const qs = sp.toString() ? `?${sp.toString()}` : '';
   return requestJson(`/api/admin/orders${qs}`, {

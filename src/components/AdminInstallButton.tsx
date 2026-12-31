@@ -1,5 +1,6 @@
 import { Share, Smartphone, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -19,7 +20,13 @@ function isIosDevice(): boolean {
   return /iPad|iPhone|iPod/i.test(navigator.userAgent);
 }
 
-export function AdminInstallButton() {
+export function AdminInstallButton({
+  menuItem = false,
+  onAfterClick,
+}: {
+  menuItem?: boolean;
+  onAfterClick?: () => void;
+}) {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState<boolean>(() => isStandaloneMode());
   const [showGuide, setShowGuide] = useState(false);
@@ -118,18 +125,26 @@ export function AdminInstallButton() {
     <>
       <button
         type="button"
-        onClick={() => void handleInstallClick()}
-        className="btn-secondary px-3.5 py-2 text-xs sm:text-sm"
+        onClick={() => {
+          onAfterClick?.();
+          void handleInstallClick();
+        }}
+        className={
+          menuItem
+            ? 'flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[#302D2B] transition hover:bg-[#F7F6F4]'
+            : 'btn-secondary px-3.5 py-2 text-xs sm:text-sm'
+        }
       >
-        <Smartphone className="h-4 w-4 text-yimory-coral" />
+        <Smartphone className="h-4 w-4 text-[#C65137]" />
         <span>ติดตั้งแอป</span>
       </button>
 
-      {showGuide && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-yimory-ink/45 p-4 backdrop-blur-[2px]"
-          onClick={() => setShowGuide(false)}
-        >
+      {showGuide &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-yimory-ink/45 p-4 backdrop-blur-[2px]"
+            onClick={() => setShowGuide(false)}
+          >
           <div
             className="relative w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl animate-yimory-pop"
             onClick={(e) => e.stopPropagation()}
@@ -207,8 +222,9 @@ export function AdminInstallButton() {
               เข้าใจแล้ว
             </button>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
     </>
   );
 }

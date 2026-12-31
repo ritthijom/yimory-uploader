@@ -1,10 +1,16 @@
 import {
   AlertTriangle,
+  Calendar,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   ExternalLink,
+  Link2,
   Loader2,
+  MapPin,
+  Send,
   Trash2,
   Truck,
   Upload,
@@ -19,29 +25,35 @@ import {
   requestAdminProofUploadUrl,
 } from '../lib/api';
 import {
+  getFrameImageStyle,
+  isCropModified,
+  resolveFrameTransform,
+} from '../lib/frameCrop';
+import {
   createWatermarkedProofBlob,
   LOW_RES_THRESHOLD_PX,
   uploadBlobToPresignedUrl,
 } from '../lib/imageUtils';
+import { calculateFrame4x6Summary, isUnlimitedPairProduct } from '../lib/pairPricing';
+import {
+  getEditableLabelSlots,
+  getModifiedSlotLabels,
+  getResolvedSlotLabel,
+} from '../lib/slotLabels';
 import {
   buildShippedNotifyMessage,
   COURIER_OPTIONS,
   getTrackingUrl,
 } from '../lib/tracking';
 import {
-  getFrameImageStyle,
-  isCropModified,
-  resolveFrameTransform,
-} from '../lib/frameCrop';
-import { calculateFrame4x6Summary, isUnlimitedPairProduct } from '../lib/pairPricing';
-import { getEditableLabelSlots, getModifiedSlotLabels, getResolvedSlotLabel } from '../lib/slotLabels';
-import {
   ORDER_STATUS_META,
   type CustomerOrderPayload,
   type OrderStatus,
 } from '../types/domain';
+import { ProductSymbolIcon } from './ProductSymbolIcon';
 import { SlotGrid } from './SlotGrid';
 import { StatusBadge } from './StatusBadge';
+import { WarmSelect } from './WarmSelect';
 
 const ALL_STATUSES: OrderStatus[] = [
   'PENDING_UPLOAD',
@@ -54,13 +66,35 @@ const ALL_STATUSES: OrderStatus[] = [
   'CANCELLED',
 ];
 
+function formatDate(iso?: string | null): string {
+  if (!iso) return '-';
+  return new Date(iso).toLocaleDateString('th-TH', {
+    day: '2-digit',
+    month: 'short',
+    year: '2-digit',
+  });
+}
+
+function formatDateTime(iso?: string | null): string {
+  if (!iso) return '-';
+  return new Date(iso).toLocaleString('th-TH', {
+    day: '2-digit',
+    month: 'short',
+    year: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 interface AdminOrderDetailDrawerProps {
   jwt: string;
   orderCode: string;
+  uploadLinkPath?: string | null;
   exporting: boolean;
   exportProgress: string;
   updatingStatus: boolean;
   onClose: () => void;
+  onCopyUploadLink?: () => Promise<void>;
   onStatusChange: (orderCode: string, nextStatus: OrderStatus) => Promise<void>;
   onExportZip: (orderCode: string) => Promise<void>;
   onDeleted: (orderCode: string, mode: 'files_only' | 'full') => void;
@@ -69,10 +103,12 @@ interface AdminOrderDetailDrawerProps {
 export function AdminOrderDetailDrawer({
   jwt,
   orderCode,
+  uploadLinkPath,
   exporting,
   exportProgress,
   updatingStatus,
   onClose,
+  onCopyUploadLink,
   onStatusChange,
   onExportZip,
   onDeleted,
@@ -80,15 +116,27 @@ export function AdminOrderDetailDrawer({
   const [detail, setDetail] = useState<CustomerOrderPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionToast, setActionToast] = useState<string | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [copiedShipping, setCopiedShipping] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedTrackingOnly, setCopiedTrackingOnly] = useState(false);
+
+  // Collapsible shipping section (collapsed by default per spec)
+  const [shippingExpanded, setShippingExpanded] = useState(false);
+  const shippingSectionRef = useRef<HTMLDivElement | null>(null);
+  const trackingInputRef = useRef<HTMLInputElement | null>(null);
+  const proofSectionRef = useRef<HTMLDivElement | null>(null);
 
   // Tracking number state
   const [carrier, setCarrier] = useState('flash');
   const [trackingNumber, setTrackingNumber] = useState('');
   const [savingTracking, setSavingTracking] = useState(false);
-  const [trackingSaved, setTrackingSaved] = useState(false);
+  const [trackingError, setTrackingError] = useState<string | null>(null);
   const [copiedTrackingMsg, setCopiedTrackingMsg] = useState(false);
+
+  // Double-tap guard for quick status transitions
+  const [quickStatusBusy, setQuickStatusBusy] = useState(false);
 
   // Phase 2: Proof upload state
   const proofInputRef = useRef<HTMLInputElement | null>(null);
@@ -101,10 +149,33 @@ export function AdminOrderDetailDrawer({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  // Lock background scroll without losing scroll position when closing
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onClose]);
+
+  const showSuccessToast = (msg: string) => {
+    setActionToast(msg);
+    window.setTimeout(() => {
+      setActionToast((cur) => (cur === msg ? null : cur));
+    }, 3000);
+  };
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setShippingExpanded(false);
+    setTrackingError(null);
 
     fetchAdminOrderDetail(jwt, orderCode)
       .then((data) => {
@@ -145,12 +216,25 @@ export function AdminOrderDetailDrawer({
     return dups;
   }, [detail]);
 
+  const handleSafeStatusUpdate = async (next: OrderStatus, toastLabel?: string) => {
+    if (updatingStatus || quickStatusBusy) return;
+    setQuickStatusBusy(true);
+    setError(null);
+    try {
+      await onStatusChange(orderCode, next);
+      setDetail((prev) => (prev ? { ...prev, order: { ...prev.order, status: next } } : prev));
+      showSuccessToast(toastLabel ?? `เปลี่ยนสถานะเป็น “${ORDER_STATUS_META[next].label}” แล้ว`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'เปลี่ยนสถานะไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      setQuickStatusBusy(false);
+    }
+  };
+
   const handleCopyTextForDesigner = async () => {
     if (!detail) return;
     const { order, product, fields } = detail;
-    const lines: string[] = [
-      `Order: ${order.order_code} (${product.name})`,
-    ];
+    const lines: string[] = [`Order: ${order.order_code} (${product.name})`];
 
     if (isUnlimitedPairProduct(product)) {
       const s = calculateFrame4x6Summary(detail.uploads.length, product);
@@ -222,9 +306,9 @@ export function AdminOrderDetailDrawer({
 
   const handleSaveTracking = async () => {
     const cleanTracking = trackingNumber.trim();
-    if (!cleanTracking) return;
+    if (!cleanTracking || savingTracking) return;
     setSavingTracking(true);
-    setTrackingSaved(false);
+    setTrackingError(null);
     try {
       const { order } = await patchAdminOrder(jwt, orderCode, {
         status: 'SHIPPED',
@@ -235,12 +319,26 @@ export function AdminOrderDetailDrawer({
       });
       setDetail((prev) => (prev ? { ...prev, order } : prev));
       await onStatusChange(orderCode, 'SHIPPED');
-      setTrackingSaved(true);
-      setTimeout(() => setTrackingSaved(false), 3000);
+      showSuccessToast('บันทึกเลขพัสดุและอัปเดตเป็น “จัดส่งแล้ว” เรียบร้อย');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'ไม่สามารถบันทึกเลขพัสดุได้');
+      // Preserve entered carrier + trackingNumber on failure so admin can retry
+      setTrackingError(
+        err instanceof Error ? err.message : 'บันทึกเลขพัสดุไม่สำเร็จ กรุณาลองอีกครั้ง',
+      );
     } finally {
       setSavingTracking(false);
+    }
+  };
+
+  const handleCopyTrackingOnly = async () => {
+    const clean = trackingNumber.trim();
+    if (!clean) return;
+    try {
+      await navigator.clipboard.writeText(clean);
+      setCopiedTrackingOnly(true);
+      setTimeout(() => setCopiedTrackingOnly(false), 2200);
+    } catch {
+      window.prompt('คัดลอกเลขพัสดุ:', clean);
     }
   };
 
@@ -262,7 +360,7 @@ export function AdminOrderDetailDrawer({
   };
 
   const handleUploadProof = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || uploadingProof) return;
     setProofError(null);
     setUploadingProof(true);
     try {
@@ -297,6 +395,7 @@ export function AdminOrderDetailDrawer({
           : prev,
       );
       await onStatusChange(orderCode, 'WAITING_APPROVAL');
+      showSuccessToast(`อัปโหลดดราฟต์ v${proof.version} และเปลี่ยนเป็น “รอตรวจแบบ” แล้ว`);
     } catch (err) {
       setProofError(err instanceof Error ? err.message : 'อัปโหลดดราฟต์ไม่สำเร็จ');
     } finally {
@@ -306,7 +405,7 @@ export function AdminOrderDetailDrawer({
   };
 
   const handleConfirmDelete = async () => {
-    if (!deleteModeConfirm) return;
+    if (!deleteModeConfirm || deleting) return;
     setDeleting(true);
     setDeleteError(null);
     try {
@@ -315,6 +414,7 @@ export function AdminOrderDetailDrawer({
         setDetail((prev) => (prev ? { ...prev, uploads: [], proofs: [] } : prev));
         setDeleteModeConfirm(null);
         onDeleted(orderCode, 'files_only');
+        showSuccessToast('ล้างไฟล์รูปบน R2 เรียบร้อยแล้ว');
       } else {
         setDeleteModeConfirm(null);
         onDeleted(orderCode, 'full');
@@ -327,291 +427,644 @@ export function AdminOrderDetailDrawer({
     }
   };
 
+  const openShippingAndFocus = () => {
+    setShippingExpanded(true);
+    window.setTimeout(() => {
+      shippingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      trackingInputRef.current?.focus();
+    }, 120);
+  };
+
+  const handleTriggerCopyLink = async () => {
+    if (!onCopyUploadLink) return;
+    await onCopyUploadLink();
+    setCopiedLink(true);
+    showSuccessToast(`คัดลอกลิงก์อัปโหลดของ ${orderCode} แล้ว`);
+    setTimeout(() => setCopiedLink(false), 2200);
+  };
+
+  const hasShippingInfo = Boolean(
+    detail?.order.field_values?.shipping_name ||
+      detail?.order.field_values?.shipping_phone ||
+      detail?.order.field_values?.shipping_address,
+  );
+  const savedTrackingNumber = (detail?.order.field_values?.tracking_number ?? '').trim();
+  const latestProof = detail?.proofs?.[0] ?? null;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-yimory-ink/40 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#302D2B]/45 backdrop-blur-[2px] md:items-stretch md:justify-end"
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`รายละเอียดออเดอร์ ${orderCode}`}
     >
       <div
-        className="flex h-full w-full max-w-2xl flex-col bg-yimory-bg shadow-2xl"
+        className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl md:h-full md:max-h-none md:max-w-2xl md:rounded-none"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Drawer Header */}
-        <div className="flex items-center justify-between border-b border-yimory-border bg-white px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-base font-medium text-yimory-ink">{orderCode}</h2>
-            {detail && <StatusBadge status={detail.order.status} />}
-          </div>
-          <div className="flex items-center gap-2">
-            {detail && (
-              <button
-                type="button"
-                disabled={detail.uploads.length === 0 || exporting}
-                onClick={async () => {
-                  await onExportZip(orderCode);
-                  setDetail((prev) =>
-                    prev && prev.order.status === 'SUBMITTED'
-                      ? { ...prev, order: { ...prev.order, status: 'DRAFTING' } }
-                      : prev,
-                  );
-                }}
-                className="btn-primary px-4 py-1.5 text-xs"
-              >
-                {exporting ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    {exportProgress}
-                  </>
-                ) : (
-                  <>
-                    <Download className="h-3.5 w-3.5" />
-                    Export ZIP
-                  </>
-                )}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-full p-1.5 text-yimory-muted transition hover:bg-yimory-sand hover:text-yimory-ink"
-              aria-label="ปิด"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
+        {/* Mobile Sheet Drag Handle */}
+        <div className="flex justify-center pt-2.5 pb-1 md:hidden">
+          <div className="h-1 w-10 rounded-full bg-[#DEDBD7]" />
         </div>
 
-        {/* Drawer Body */}
-        <div className="flex-1 overflow-y-auto p-5">
-          {loading ? (
-            <div className="flex items-center justify-center gap-2 py-20 text-sm text-yimory-muted">
-              <Loader2 className="h-5 w-5 animate-spin text-yimory-coral" />
-              กำลังโหลดรายละเอียดออเดอร์และพรีวิวรูปภาพ...
+        {/* Sticky Top Header: Full customer name + order code + status + 44px close */}
+        <div className="flex items-start justify-between gap-3 border-b border-[#EAE8E5] bg-white px-5 py-3.5">
+          <div className="min-w-0 flex-1">
+            <h2 className="break-words text-lg font-bold leading-snug text-[#302D2B]">
+              {detail ? detail.order.customer_name || 'ไม่ระบุชื่อลูกค้า' : orderCode}
+            </h2>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <span className="font-mono text-xs font-medium text-[#78726D]">{orderCode}</span>
+              {detail && (
+                <>
+                  <span className="text-[#D4CFC9]">·</span>
+                  <span className="rounded bg-[#F5F3F0] px-1.5 py-0.5 text-[11px] font-semibold text-[#5A544F]">
+                    {detail.order.channel}
+                  </span>
+                  <StatusBadge status={detail.order.status} compact />
+                </>
+              )}
             </div>
-          ) : error || !detail ? (
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#78726D] transition hover:bg-[#F5F3F0] hover:text-[#302D2B]"
+            aria-label="ปิดรายละเอียดออเดอร์"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Server-confirmed Success Toast */}
+        {actionToast && (
+          <div className="flex items-center gap-2 border-b border-[#C5E9D6] bg-[#E5F6ED] px-5 py-2.5 text-xs font-semibold text-[#146145]">
+            <Check className="h-4 w-4 shrink-0" />
+            <span>{actionToast}</span>
+          </div>
+        )}
+
+        {/* Drawer Body */}
+        <div className="flex-1 overflow-y-auto bg-[#FAF9F7] px-4 py-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-5">
+          {loading ? (
+            <div className="flex items-center justify-center gap-2 py-20 text-sm text-[#78726D]">
+              <Loader2 className="h-5 w-5 animate-spin text-[#C65137]" />
+              กำลังโหลดรายละเอียดออเดอร์...
+            </div>
+          ) : error && !detail ? (
             <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
-              {error || 'ไม่พบข้อมูลออเดอร์'}
+              {error}
+            </div>
+          ) : !detail ? (
+            <div className="rounded-2xl border border-[#EAE8E5] bg-white p-6 text-center text-sm text-[#78726D]">
+              ไม่พบข้อมูลออเดอร์
             </div>
           ) : (
-            <div className="space-y-6">
-              {/* Order Meta + Status Control */}
-              <div className="card-minimal grid gap-4 p-4 sm:grid-cols-2">
-                <div className="space-y-1 text-xs">
-                  <p className="text-yimory-muted">สินค้า</p>
-                  <p className="font-medium text-yimory-ink">
-                    {detail.product.name}{' '}
-                    <span className="font-normal text-yimory-muted">({detail.product.slug})</span>
-                  </p>
-                  <p className="pt-1 text-yimory-muted">
-                    ลูกค้า: <strong className="text-yimory-ink">{detail.order.customer_name || '-'}</strong>
-                  </p>
-                  <p className="text-yimory-muted">
-                    ช่องทาง: <strong className="text-yimory-ink">{detail.order.channel}</strong>
-                    {detail.order.external_ref ? ` • ${detail.order.external_ref}` : ''}
-                  </p>
+            <div className="space-y-4">
+              {error && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
+                  {error}
                 </div>
+              )}
 
-                <div className="flex flex-col justify-between gap-2 text-xs">
-                  <div>
-                    <label className="mb-1 block text-yimory-muted">เปลี่ยนสถานะออเดอร์</label>
-                    <select
-                      disabled={updatingStatus}
-                      value={detail.order.status}
-                      onChange={async (e) => {
-                        const next = e.target.value as OrderStatus;
-                        await onStatusChange(orderCode, next);
-                        setDetail((prev) =>
-                          prev ? { ...prev, order: { ...prev.order, status: next } } : prev,
-                        );
-                      }}
-                      className="input-minimal py-2 text-xs"
-                    >
-                      {ALL_STATUSES.map((st) => (
-                        <option key={st} value={st}>
-                          {ORDER_STATUS_META[st].label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <p className="text-[11px] text-yimory-muted">
-                    {isUnlimitedPairProduct(detail.product)
-                      ? `อัปโหลดแล้ว ${detail.uploads.length} รูป (${calculateFrame4x6Summary(detail.uploads.length, detail.product).billablePairs} คู่ • ฿${calculateFrame4x6Summary(detail.uploads.length, detail.product).promoPrice.toLocaleString('th-TH')})`
-                      : `อัปโหลดแล้ว ${detail.uploads.length}/${detail.slots.length} ช่อง`}
-                    {detail.order.submitted_at
-                      ? ` • ส่งงานเมื่อ ${new Date(detail.order.submitted_at).toLocaleString('th-TH')}`
-                      : ''}
-                  </p>
-                </div>
-              </div>
-
-              {/* Shipping Info (ข้อมูลจัดส่งจากลูกค้า — วางด้านบนสุดให้แอดมินเห็นทันทีไม่ต้องเลื่อนหา) */}
-              <div className="card-minimal p-4">
-                <div className="mb-2.5 flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-yimory-brown">
-                    📦 ข้อมูลสำหรับจัดส่ง (ชื่อ • เบอร์โทร • ที่อยู่)
-                  </h3>
-                  {(detail.order.field_values?.shipping_name ||
-                    detail.order.field_values?.shipping_phone ||
-                    detail.order.field_values?.shipping_address) && (
+              {/* 1. Status-Driven Primary Action Card */}
+              <div className="rounded-2xl border border-[#EAE8E5] bg-white p-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* รอรูป -> คัดลอกลิงก์อัปโหลดของงานนี้ */}
+                  {detail.order.status === 'PENDING_UPLOAD' && (
                     <button
                       type="button"
-                      onClick={() => void handleCopyShipping()}
-                      className="btn-primary px-3.5 py-1.5 text-xs"
+                      disabled={!uploadLinkPath || !onCopyUploadLink}
+                      onClick={() => void handleTriggerCopyLink()}
+                      className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-[#C65137] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#AE422A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
                     >
-                      {copiedShipping ? (
+                      {copiedLink ? (
                         <>
-                          <Check className="h-3.5 w-3.5" />
-                          คัดลอกแล้ว
+                          <Check className="h-4 w-4" />
+                          คัดลอกลิงก์อัปโหลดแล้ว
                         </>
                       ) : (
                         <>
-                          <Copy className="h-3.5 w-3.5" />
-                          คัดลอกที่อยู่จัดส่ง
+                          <Link2 className="h-4 w-4" />
+                          {uploadLinkPath ? 'คัดลอกลิงก์อัปโหลดของงานนี้' : 'ไม่มีลิงก์อัปโหลด'}
                         </>
                       )}
                     </button>
                   )}
-                </div>
 
-                {detail.order.field_values?.shipping_name ||
-                detail.order.field_values?.shipping_phone ||
-                detail.order.field_values?.shipping_address ? (
-                  <dl className="divide-y divide-yimory-border/60 text-xs sm:text-sm">
-                    <div className="flex justify-between gap-4 py-2">
-                      <dt className="text-yimory-muted">ชื่อ-นามสกุลผู้รับ</dt>
-                      <dd className="text-right font-semibold text-yimory-ink">
-                        {detail.order.field_values?.shipping_name || '-'}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between gap-4 py-2">
-                      <dt className="text-yimory-muted">เบอร์โทรศัพท์</dt>
-                      <dd className="text-right font-semibold text-yimory-ink">
-                        {detail.order.field_values?.shipping_phone || '-'}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between gap-4 py-2">
-                      <dt className="text-yimory-muted">ที่อยู่จัดส่ง</dt>
-                      <dd className="max-w-[65%] whitespace-pre-wrap text-right font-medium text-yimory-ink">
-                        {detail.order.field_values?.shipping_address || '-'}
-                      </dd>
-                    </div>
-                  </dl>
-                ) : (
-                  <p className="rounded-xl bg-yimory-bg/70 px-3 py-2.5 text-xs text-yimory-muted">
-                    ลูกค้ายังไม่ได้กรอกชื่อ-ที่อยู่จัดส่งในหน้าเว็บ
-                  </p>
-                )}
+                  {/* ส่งรูปแล้ว -> ดาวน์โหลด ZIP + บันทึกเมื่อส่งแบบให้ลูกค้าตรวจแล้ว */}
+                  {detail.order.status === 'SUBMITTED' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={detail.uploads.length === 0 || exporting}
+                        onClick={async () => {
+                          await onExportZip(orderCode);
+                          setDetail((prev) =>
+                            prev && prev.order.status === 'SUBMITTED'
+                              ? { ...prev, order: { ...prev.order, status: 'DRAFTING' } }
+                              : prev,
+                          );
+                          showSuccessToast('ดาวน์โหลด ZIP เรียบร้อยแล้ว');
+                        }}
+                        className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-[#C65137] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#AE422A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {exporting ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            {exportProgress}
+                          </>
+                        ) : (
+                          <>
+                            <Download className="h-4 w-4" />
+                            ดาวน์โหลด ZIP ({detail.uploads.length} รูป)
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={updatingStatus || quickStatusBusy}
+                        onClick={() =>
+                          void handleSafeStatusUpdate(
+                            'WAITING_APPROVAL',
+                            'บันทึกเป็น “รอตรวจแบบ” แล้ว',
+                          )
+                        }
+                        className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full border border-[#DDD3F6] bg-[#F1EDFC] px-4 text-sm font-semibold text-[#624696] transition hover:bg-[#E7E0FA] active:scale-[0.98] disabled:opacity-50"
+                      >
+                        <Send className="h-4 w-4" />
+                        ส่งแบบให้ตรวจแล้ว
+                      </button>
+                    </>
+                  )}
 
-                {/* กรอกเลข Tracking พัสดุ */}
-                <div className="mt-4 border-t border-yimory-border/70 pt-3.5">
-                  <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-yimory-brown">
-                    <Truck className="h-4 w-4 text-yimory-coral" />
-                    <span>บันทึกเลขพัสดุ (Tracking Number)</span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <select
-                      value={carrier}
-                      onChange={(e) => setCarrier(e.target.value)}
-                      className="input-minimal bg-white py-2 text-xs sm:text-sm"
-                    >
-                      {COURIER_OPTIONS.map((c) => (
-                        <option key={c.value} value={c.value}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      value={trackingNumber}
-                      onChange={(e) => setTrackingNumber(e.target.value)}
-                      placeholder="กรอกเลขพัสดุ เช่น TH0123456789"
-                      className="input-minimal bg-white py-2 font-mono text-xs sm:text-sm"
-                    />
-                  </div>
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  {/* กำลังออกแบบ -> อัปโหลดดราฟต์ + ดาวน์โหลด ZIP */}
+                  {detail.order.status === 'DRAFTING' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={uploadingProof}
+                        onClick={() => proofInputRef.current?.click()}
+                        className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-[#C65137] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#AE422A] active:scale-[0.98] disabled:opacity-50"
+                      >
+                        <Upload className="h-4 w-4" />
+                        ส่งแบบให้ลูกค้าตรวจ
+                      </button>
+                      <button
+                        type="button"
+                        disabled={detail.uploads.length === 0 || exporting}
+                        onClick={() => void onExportZip(orderCode)}
+                        className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-4 text-sm font-semibold text-[#302D2B] transition hover:bg-[#F7F6F4] active:scale-[0.98] disabled:opacity-50"
+                      >
+                        <Download className="h-4 w-4" />
+                        ZIP
+                      </button>
+                    </>
+                  )}
+
+                  {/* รอตรวจแบบ -> แสดงผลการตรวจแบบ + คำสั่งที่ระบบเดิมอนุญาต */}
+                  {detail.order.status === 'WAITING_APPROVAL' && (
+                    <div className="w-full space-y-2.5">
+                      {latestProof && (
+                        <div className="rounded-xl border border-[#DDD3F6] bg-[#F8F6FE] px-3.5 py-2.5 text-xs text-[#4C3678]">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold">
+                              ดราฟต์ล่าสุด v{latestProof.version}
+                            </span>
+                            <span className="font-semibold">
+                              {latestProof.status === 'APPROVED'
+                                ? 'ลูกค้ายืนยันแบบแล้ว'
+                                : latestProof.status === 'REVISION'
+                                  ? 'ลูกค้าขอแก้ไข'
+                                  : 'รอลูกค้าตรวจแบบ'}
+                            </span>
+                          </div>
+                          {latestProof.customer_feedback && (
+                            <p className="mt-1 whitespace-pre-wrap text-[#302D2B]">
+                              “{latestProof.customer_feedback}”
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={updatingStatus || quickStatusBusy}
+                          onClick={() =>
+                            void handleSafeStatusUpdate(
+                              'PRINTING',
+                              'บันทึกเป็น “กำลังผลิต” เรียบร้อย',
+                            )
+                          }
+                          className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#C65137] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#AE422A] active:scale-[0.98] disabled:opacity-50"
+                        >
+                          <Check className="h-4 w-4" />
+                          ยืนยันแบบ · เริ่มผลิต
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            proofSectionRef.current?.scrollIntoView({
+                              behavior: 'smooth',
+                              block: 'center',
+                            });
+                            proofInputRef.current?.click();
+                          }}
+                          className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-4 text-sm font-semibold text-[#302D2B] transition hover:bg-[#F7F6F4]"
+                        >
+                          <Upload className="h-4 w-4" />
+                          ส่งแบบใหม่
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* ยืนยันแบบแล้ว / กำลังผลิต -> เปิดข้อมูลจัดส่งและบันทึกเลขพัสดุ */}
+                  {(detail.order.status === 'APPROVED' ||
+                    detail.order.status === 'PRINTING') && (
                     <button
                       type="button"
-                      disabled={!trackingNumber.trim() || savingTracking}
-                      onClick={() => void handleSaveTracking()}
-                      className="btn-primary px-4 py-2 text-xs"
+                      onClick={openShippingAndFocus}
+                      className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-[#C65137] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#AE422A] active:scale-[0.98]"
                     >
-                      {savingTracking ? (
-                        <>
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          กำลังบันทึก...
-                        </>
-                      ) : trackingSaved ? (
-                        <>
-                          <Check className="h-3.5 w-3.5" />
-                          บันทึกแล้ว (จัดส่งแล้ว)
-                        </>
-                      ) : (
-                        <>
-                          <Truck className="h-3.5 w-3.5" />
-                          บันทึกเลขพัสดุ & จัดส่งแล้ว
-                        </>
-                      )}
+                      <Truck className="h-4 w-4" />
+                      เปิดข้อมูลจัดส่งและบันทึกเลขพัสดุ
                     </button>
+                  )}
 
-                    {trackingNumber.trim() && (
-                      <>
+                  {/* จัดส่งแล้ว -> คัดลอกเลขพัสดุ */}
+                  {detail.order.status === 'SHIPPED' && (
+                    <div className="flex w-full flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!savedTrackingNumber}
+                        onClick={() => void handleCopyTrackingOnly()}
+                        className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-[#C65137] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#AE422A] active:scale-[0.98] disabled:opacity-45"
+                      >
+                        {copiedTrackingOnly ? (
+                          <>
+                            <Check className="h-4 w-4" />
+                            คัดลอกเลขพัสดุแล้ว
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-4 w-4" />
+                            {savedTrackingNumber
+                              ? `คัดลอกเลขพัสดุ (${savedTrackingNumber})`
+                              : 'ยังไม่ได้ระบุเลขพัสดุ'}
+                          </>
+                        )}
+                      </button>
+                      {savedTrackingNumber ? (
                         <button
                           type="button"
                           onClick={() => void handleCopyShippedMessage()}
-                          className="btn-secondary px-3.5 py-2 text-xs"
+                          className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-4 text-sm font-semibold text-[#302D2B] transition hover:bg-[#F7F6F4]"
                         >
                           {copiedTrackingMsg ? (
                             <>
-                              <Check className="h-3.5 w-3.5 text-emerald-600" />
-                              คัดลอกข้อความแล้ว
+                              <Check className="h-4 w-4 text-[#146145]" />
+                              คัดลอกแล้ว
+                            </>
+                          ) : (
+                            'ข้อความแจ้งลูกค้า'
+                          )}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={openShippingAndFocus}
+                          className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-4 text-sm font-semibold text-[#302D2B] hover:bg-[#F7F6F4]"
+                        >
+                          เพิ่มเลขพัสดุ
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Secondary utility shortcuts always available when relevant */}
+                  {detail.order.status !== 'PENDING_UPLOAD' && uploadLinkPath && onCopyUploadLink && (
+                    <button
+                      type="button"
+                      onClick={() => void handleTriggerCopyLink()}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-3.5 text-xs font-semibold text-[#5A544F] transition hover:bg-[#F7F6F4]"
+                    >
+                      {copiedLink ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-[#146145]" />
+                          คัดลอกแล้ว
+                        </>
+                      ) : (
+                        <>
+                          <Link2 className="h-3.5 w-3.5" />
+                          ลิงก์ลูกค้า
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  {detail.order.status !== 'SUBMITTED' &&
+                    detail.order.status !== 'DRAFTING' &&
+                    detail.uploads.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={exporting}
+                        onClick={() => void onExportZip(orderCode)}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-3.5 text-xs font-semibold text-[#5A544F] transition hover:bg-[#F7F6F4] disabled:opacity-50"
+                      >
+                        {exporting ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Download className="h-3.5 w-3.5" />
+                        )}
+                        ZIP ({detail.uploads.length})
+                      </button>
+                    )}
+                </div>
+              </div>
+
+              {/* 2. Product, Dates, Progress & Status Switcher */}
+              <div className="rounded-2xl border border-[#EAE8E5] bg-white p-4 space-y-4">
+                <div className="flex items-start gap-3">
+                  <ProductSymbolIcon
+                    slug={detail.product.slug}
+                    layoutType={detail.product.layout_type}
+                    name={detail.product.name}
+                    className="h-12 w-12"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-[#302D2B]">{detail.product.name}</p>
+                    <p className="mt-0.5 text-xs text-[#78726D]">
+                      {(detail.product.variants ?? [])
+                        .map((v) => {
+                          const val = detail.order.selected_variant?.[v.key];
+                          const opt = v.options?.find((o) => o.value === val);
+                          return opt?.label ?? val;
+                        })
+                        .filter(Boolean)
+                        .join(' · ') || 'มาตรฐาน'}
+                      {detail.order.external_ref ? ` · Ref: ${detail.order.external_ref}` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Dates & Photo Progress */}
+                <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-[#FAF9F7] p-3 text-xs sm:grid-cols-3">
+                  <div>
+                    <p className="text-[11px] text-[#78726D]">วันเปิดงาน</p>
+                    <p className="mt-0.5 inline-flex items-center gap-1 font-semibold text-[#302D2B]">
+                      <Calendar className="h-3.5 w-3.5 text-[#78726D]" />
+                      {formatDate(detail.order.created_at)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-[#78726D]">วันส่งรูป</p>
+                    <p className="mt-0.5 font-semibold text-[#302D2B]">
+                      {detail.order.submitted_at
+                        ? formatDateTime(detail.order.submitted_at)
+                        : 'ยังไม่ยืนยันส่งรูป'}
+                    </p>
+                  </div>
+                  <div className="col-span-2 sm:col-span-1">
+                    <p className="text-[11px] text-[#78726D]">ความคืบหน้ารูปภาพ</p>
+                    <p className="mt-0.5 font-bold text-[#146145] tabular-nums">
+                      {isUnlimitedPairProduct(detail.product)
+                        ? `${detail.uploads.length} รูป (${calculateFrame4x6Summary(detail.uploads.length, detail.product).billablePairs} คู่ · ฿${calculateFrame4x6Summary(detail.uploads.length, detail.product).promoPrice.toLocaleString('th-TH')})`
+                        : `${detail.uploads.length}/${detail.slots.length} ช่อง`}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Status Selector (WarmSelect - zero native dark select!) */}
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#78726D]">
+                    เปลี่ยนสถานะออเดอร์
+                  </label>
+                  <WarmSelect
+                    disabled={updatingStatus || quickStatusBusy}
+                    value={detail.order.status}
+                    title={`เปลี่ยนสถานะ ${orderCode}`}
+                    compact
+                    onChange={(val) => void handleSafeStatusUpdate(val as OrderStatus)}
+                    options={ALL_STATUSES.map((st) => ({
+                      value: st,
+                      label: ORDER_STATUS_META[st].label,
+                    }))}
+                  />
+                </div>
+              </div>
+
+              {/* 3. Collapsible "ข้อมูลจัดส่ง" (พับไว้เป็นค่าเริ่มต้นตามสเปก) */}
+              <div
+                ref={shippingSectionRef}
+                className="overflow-hidden rounded-2xl border border-[#EAE8E5] bg-white"
+              >
+                <button
+                  type="button"
+                  onClick={() => setShippingExpanded((v) => !v)}
+                  aria-expanded={shippingExpanded}
+                  className="flex min-h-[52px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[#FAF9F7]"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F5F3F0] text-[#5A544F]">
+                      <MapPin className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#302D2B]">ข้อมูลจัดส่ง</p>
+                      <p className="truncate text-xs text-[#78726D]">
+                        {savedTrackingNumber
+                          ? `เลขพัสดุ: ${savedTrackingNumber}`
+                          : hasShippingInfo
+                            ? `${detail.order.field_values?.shipping_name || 'มีชื่อผู้รับ'} · แตะเพื่อดูที่อยู่`
+                            : 'ยังไม่กรอกที่อยู่ · แตะเพื่อดูหรือกรอกเลขพัสดุ'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {hasShippingInfo && (
+                      <span className="rounded-full bg-[#E5F6ED] px-2 py-0.5 text-[11px] font-semibold text-[#146145]">
+                        มีที่อยู่
+                      </span>
+                    )}
+                    {shippingExpanded ? (
+                      <ChevronUp className="h-4 w-4 text-[#78726D]" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 text-[#78726D]" />
+                    )}
+                  </div>
+                </button>
+
+                {shippingExpanded && (
+                  <div className="border-t border-[#EAE8E5] px-4 py-4 space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#78726D]">
+                        ชื่อผู้รับ · เบอร์โทร · ที่อยู่จัดส่ง
+                      </span>
+                      {hasShippingInfo && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyShipping()}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-3 text-xs font-semibold text-[#302D2B] transition hover:bg-[#F7F6F4]"
+                        >
+                          {copiedShipping ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-[#146145]" />
+                              คัดลอกแล้ว
                             </>
                           ) : (
                             <>
                               <Copy className="h-3.5 w-3.5" />
-                              คัดลอกแจ้งลูกค้า
+                              คัดลอกที่อยู่
                             </>
                           )}
                         </button>
-                        <a
-                          href={getTrackingUrl(carrier, trackingNumber)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-medium text-yimory-coral hover:underline"
-                        >
-                          เช็กเว็บขนส่ง
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      </>
+                      )}
+                    </div>
+
+                    {hasShippingInfo ? (
+                      <dl className="divide-y divide-[#EAE8E5] text-xs sm:text-sm">
+                        <div className="flex justify-between gap-4 py-2">
+                          <dt className="text-[#78726D]">ชื่อผู้รับ</dt>
+                          <dd className="text-right font-semibold text-[#302D2B]">
+                            {detail.order.field_values?.shipping_name || '-'}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between gap-4 py-2">
+                          <dt className="text-[#78726D]">เบอร์โทรศัพท์</dt>
+                          <dd className="text-right font-semibold text-[#302D2B]">
+                            {detail.order.field_values?.shipping_phone || '-'}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between gap-4 py-2">
+                          <dt className="text-[#78726D]">ที่อยู่จัดส่ง</dt>
+                          <dd className="max-w-[68%] whitespace-pre-wrap text-right font-medium text-[#302D2B]">
+                            {detail.order.field_values?.shipping_address || '-'}
+                          </dd>
+                        </div>
+                      </dl>
+                    ) : (
+                      <p className="rounded-xl bg-[#FAF9F7] px-3 py-2.5 text-xs text-[#78726D]">
+                        ลูกค้ายังไม่ได้กรอกชื่อ-ที่อยู่จัดส่งในหน้าเว็บ
+                      </p>
                     )}
+
+                    {/* Tracking Number Form */}
+                    <div className="border-t border-[#EAE8E5] pt-3.5 space-y-2.5">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#302D2B]">
+                        <Truck className="h-4 w-4 text-[#C65137]" />
+                        <span>บันทึกเลขพัสดุ (Tracking Number)</span>
+                      </div>
+
+                      {trackingError && (
+                        <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                          {trackingError}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <WarmSelect
+                          value={carrier}
+                          onChange={(val) => setCarrier(val)}
+                          title="เลือกบริษัทขนส่ง"
+                          compact
+                          options={COURIER_OPTIONS.map((c) => ({
+                            value: c.value,
+                            label: c.label,
+                          }))}
+                        />
+                        <input
+                          ref={trackingInputRef}
+                          type="text"
+                          value={trackingNumber}
+                          onChange={(e) => setTrackingNumber(e.target.value)}
+                          placeholder="เช่น TH0123456789"
+                          className="input-minimal bg-white py-2.5 font-mono text-sm"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={!trackingNumber.trim() || savingTracking}
+                          onClick={() => void handleSaveTracking()}
+                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#C65137] px-4 text-xs font-semibold text-white shadow-sm transition hover:bg-[#AE422A] disabled:opacity-45"
+                        >
+                          {savingTracking ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              กำลังบันทึก...
+                            </>
+                          ) : (
+                            <>
+                              <Truck className="h-3.5 w-3.5" />
+                              บันทึกเลขพัสดุ & จัดส่งแล้ว
+                            </>
+                          )}
+                        </button>
+
+                        {trackingNumber.trim() && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyShippedMessage()}
+                              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-3.5 text-xs font-semibold text-[#302D2B] hover:bg-[#F7F6F4]"
+                            >
+                              {copiedTrackingMsg ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-[#146145]" />
+                                  คัดลอกข้อความแล้ว
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5" />
+                                  คัดลอกแจ้งลูกค้า
+                                </>
+                              )}
+                            </button>
+                            <a
+                              href={getTrackingUrl(carrier, trackingNumber)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex min-h-[44px] items-center gap-1 px-2 text-xs font-semibold text-[#C65137] hover:underline"
+                            >
+                              เช็กเว็บขนส่ง
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          </>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
 
-              {/* Template Visual Preview */}
-              <div>
-                <h3 className="mb-2.5 text-xs font-medium uppercase tracking-wider text-yimory-muted">
+              {/* 4. Photo Preview */}
+              <div className="rounded-2xl border border-[#EAE8E5] bg-white p-4">
+                <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[#78726D]">
                   {isUnlimitedPairProduct(detail.product)
                     ? `พรีวิวรูปกรอบขาว 4×6 นิ้ว (${detail.uploads.length} รูป)`
-                    : 'พรีวิวผังรูปและข้อความบนกรอบ'}
+                    : `พรีวิวผังรูปและข้อความ (${detail.uploads.length}/${detail.slots.length})`}
                 </h3>
                 {isUnlimitedPairProduct(detail.product) ? (
                   <div className="space-y-3">
                     {detail.uploads.length > 0 && (() => {
                       const s = calculateFrame4x6Summary(detail.uploads.length, detail.product);
                       return (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-950">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C5E9D6] bg-[#E5F6ED]/70 px-3.5 py-2.5 text-xs text-[#146145]">
                           <span className="font-semibold">
                             จำนวน {detail.uploads.length} รูป ({s.billablePairs} คู่ / {s.billableFrames} กรอบ)
                           </span>
-                          <span className="font-bold text-emerald-800 tabular-nums">
-                            ยอดสินค้าโปร ฿{s.promoPrice.toLocaleString('th-TH')}
+                          <span className="font-bold tabular-nums">
+                            ฿{s.promoPrice.toLocaleString('th-TH')}
                             {s.savings > 0 ? ` (ประหยัด ฿${s.savings.toLocaleString('th-TH')})` : ''}
                           </span>
                         </div>
                       );
                     })()}
                     {detail.uploads.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-yimory-border bg-white p-6 text-center text-xs text-yimory-muted">
+                      <div className="rounded-xl border border-dashed border-[#EAE8E5] bg-[#FAF9F7] p-6 text-center text-xs text-[#78726D]">
                         ลูกค้ายังไม่ได้อัปโหลดรูปภาพ
                       </div>
                     ) : (
@@ -630,11 +1083,11 @@ export function AdminOrderDetailDrawer({
                             return (
                               <div
                                 key={slot.id}
-                                className="flex flex-col justify-between rounded-xl border border-yimory-border bg-white p-2 shadow-soft"
+                                className="flex flex-col justify-between rounded-xl border border-[#EAE8E5] bg-white p-2"
                               >
                                 <div className="flex flex-1 items-center justify-center py-1">
                                   <div
-                                    className={`relative w-full overflow-hidden rounded-lg bg-yimory-bg ${
+                                    className={`relative w-full overflow-hidden rounded-lg bg-[#FAF9F7] ${
                                       isLandscape ? 'aspect-[3/2]' : 'aspect-[2/3]'
                                     }`}
                                   >
@@ -646,7 +1099,7 @@ export function AdminOrderDetailDrawer({
                                         className="h-full w-full"
                                       />
                                     )}
-                                    <span className="absolute left-1.5 top-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-yimory-ink">
+                                    <span className="absolute left-1.5 top-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-[#302D2B]">
                                       #{slot.sort_order + 1}
                                     </span>
                                     <span className="absolute bottom-1.5 left-1.5 rounded-full bg-black/60 px-1.5 py-0.5 text-[10px] text-white">
@@ -655,7 +1108,7 @@ export function AdminOrderDetailDrawer({
                                   </div>
                                 </div>
                                 <div className="mt-1.5 flex items-center justify-between gap-1 text-[11px]">
-                                  <span className="truncate font-medium text-yimory-ink">
+                                  <span className="truncate font-medium text-[#302D2B]">
                                     {slot.label_display}
                                   </span>
                                   {edited && (
@@ -685,39 +1138,39 @@ export function AdminOrderDetailDrawer({
                 )}
               </div>
 
-              {/* Variants & Custom Fields */}
-              <div className="card-minimal p-4">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-medium uppercase tracking-wider text-yimory-muted">
+              {/* 5. Variants & Custom Fields */}
+              <div className="rounded-2xl border border-[#EAE8E5] bg-white p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#78726D]">
                     ตัวเลือกกรอบและข้อความลูกค้า
                   </h3>
                   <button
                     type="button"
                     onClick={handleCopyTextForDesigner}
-                    className="btn-secondary px-3 py-1 text-xs"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-3 text-xs font-semibold text-[#302D2B] transition hover:bg-[#F7F6F4]"
                   >
                     {copiedSummary ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        <Check className="h-3.5 w-3.5 text-[#146145]" />
                         คัดลอกแล้ว
                       </>
                     ) : (
                       <>
                         <Copy className="h-3.5 w-3.5" />
-                        คัดลอกข้อความสำหรับออกแบบ
+                        คัดลอกข้อมูลออกแบบ
                       </>
                     )}
                   </button>
                 </div>
 
-                <dl className="divide-y divide-yimory-border/60 text-xs">
+                <dl className="divide-y divide-[#EAE8E5] text-xs sm:text-sm">
                   {(detail.product.variants ?? []).map((v) => {
                     const val = detail.order.selected_variant?.[v.key];
                     const opt = v.options?.find((o) => o.value === val);
                     return (
                       <div key={v.key} className="flex justify-between gap-4 py-2">
-                        <dt className="text-yimory-muted">{v.label}</dt>
-                        <dd className="text-right font-medium text-yimory-ink">
+                        <dt className="text-[#78726D]">{v.label}</dt>
+                        <dd className="text-right font-medium text-[#302D2B]">
                           {opt?.label ?? val ?? '-'}
                         </dd>
                       </div>
@@ -728,34 +1181,41 @@ export function AdminOrderDetailDrawer({
                     const opt = f.options?.find((o) => o.value === rawVal);
                     return (
                       <div key={f.id} className="flex justify-between gap-4 py-2">
-                        <dt className="text-yimory-muted">{f.label_th}</dt>
-                        <dd className="max-w-[60%] whitespace-pre-wrap text-right font-medium text-yimory-ink">
+                        <dt className="text-[#78726D]">{f.label_th}</dt>
+                        <dd className="max-w-[60%] whitespace-pre-wrap text-right font-medium text-[#302D2B]">
                           {opt?.label ?? (rawVal || '-')}
                         </dd>
                       </div>
                     );
                   })}
+                  {detail.order.customer_note && (
+                    <div className="flex justify-between gap-4 py-2">
+                      <dt className="text-[#78726D]">หมายเหตุ</dt>
+                      <dd className="max-w-[65%] whitespace-pre-wrap text-right font-medium text-[#302D2B]">
+                        {detail.order.customer_note}
+                      </dd>
+                    </div>
+                  )}
                 </dl>
 
-                {/* แสดงป้ายชื่อเดือน/ช่องที่ลูกค้าแก้ไขเอง (ถ้ามี) */}
                 {(() => {
                   const modified = getModifiedSlotLabels(detail.slots, detail.order.field_values);
                   if (modified.length === 0) return null;
                   return (
-                    <div className="mt-3 rounded-xl border border-yimory-coral/35 bg-yimory-coral-soft/45 p-3">
-                      <p className="mb-1.5 text-xs font-semibold text-yimory-brown">
+                    <div className="mt-3 rounded-xl border border-[#C65137]/25 bg-[#FDF6F4] p-3">
+                      <p className="mb-1.5 text-xs font-semibold text-[#8A3623]">
                         ✏️ ป้ายชื่อเดือน/ช่องที่ลูกค้าแก้ไข ({modified.length} ช่อง)
                       </p>
                       <div className="grid grid-cols-2 gap-1.5 text-xs">
                         {modified.map(({ slot, defaultLabel, customLabel }) => (
                           <div
                             key={slot.id}
-                            className="rounded-lg bg-white/90 px-2.5 py-1.5 ring-1 ring-yimory-border/70"
+                            className="rounded-lg bg-white px-2.5 py-1.5 ring-1 ring-[#EAE8E5]"
                           >
-                            <span className="text-[10px] text-yimory-muted line-through">
+                            <span className="text-[10px] text-[#78726D] line-through">
                               {defaultLabel}
                             </span>
-                            <p className="font-semibold text-yimory-ink">{customLabel}</p>
+                            <p className="font-semibold text-[#302D2B]">{customLabel}</p>
                           </div>
                         ))}
                       </div>
@@ -764,15 +1224,18 @@ export function AdminOrderDetailDrawer({
                 })()}
               </div>
 
-              {/* Phase 2: Draft Proofs (order_proofs) */}
-              <div className="card-minimal p-4">
+              {/* 6. Draft Proofs (order_proofs) */}
+              <div
+                ref={proofSectionRef}
+                className="rounded-2xl border border-[#EAE8E5] bg-white p-4"
+              >
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-xs font-medium uppercase tracking-wider text-yimory-muted">
-                      ดราฟต์ตรวจแบบ (Phase 2 — order_proofs)
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[#78726D]">
+                      ดราฟต์ตรวจแบบ
                     </h3>
-                    <p className="mt-0.5 text-[11px] text-yimory-muted">
-                      อัปโหลดดราฟต์ให้ลูกค้าดูและกดยืนยันในลิงก์เดิม สถานะจะเปลี่ยนเป็น “รอลูกค้าตรวจแบบ” อัตโนมัติ
+                    <p className="mt-0.5 text-[11px] text-[#78726D]">
+                      อัปโหลดดราฟต์ให้ลูกค้าตรวจและยืนยันในลิงก์เดิม สถานะจะเปลี่ยนเป็น “รอตรวจแบบ” อัตโนมัติ
                     </p>
                   </div>
                   <input
@@ -786,12 +1249,12 @@ export function AdminOrderDetailDrawer({
                     type="button"
                     disabled={uploadingProof}
                     onClick={() => proofInputRef.current?.click()}
-                    className="btn-primary px-3.5 py-1.5 text-xs"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#C65137] px-4 text-xs font-semibold text-white shadow-sm transition hover:bg-[#AE422A] disabled:opacity-50"
                   >
                     {uploadingProof ? (
                       <>
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        กำลังอัปโหลดดราฟต์...
+                        กำลังอัปโหลด...
                       </>
                     ) : (
                       <>
@@ -802,12 +1265,12 @@ export function AdminOrderDetailDrawer({
                   </button>
                 </div>
 
-                <label className="mb-3 inline-flex cursor-pointer items-center gap-2 text-xs text-yimory-ink">
+                <label className="mb-3 inline-flex cursor-pointer items-center gap-2 text-xs text-[#302D2B]">
                   <input
                     type="checkbox"
                     checked={applyWatermark}
                     onChange={(e) => setApplyWatermark(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-yimory-border accent-yimory-coral"
+                    className="h-4 w-4 rounded border-[#EAE8E5] accent-[#C65137]"
                   />
                   ติดลายน้ำ “YIMORY • PREVIEW ONLY” อัตโนมัติก่อนอัปโหลด
                 </label>
@@ -819,7 +1282,7 @@ export function AdminOrderDetailDrawer({
                 )}
 
                 {(detail.proofs ?? []).length === 0 ? (
-                  <p className="rounded-xl bg-yimory-bg/70 px-3.5 py-3 text-center text-xs text-yimory-muted">
+                  <p className="rounded-xl bg-[#FAF9F7] px-3.5 py-3 text-center text-xs text-[#78726D]">
                     ยังไม่มีดราฟต์ตรวจแบบสำหรับออเดอร์นี้
                   </p>
                 ) : (
@@ -827,14 +1290,14 @@ export function AdminOrderDetailDrawer({
                     {(detail.proofs ?? []).map((proof) => (
                       <div
                         key={proof.id}
-                        className="flex items-start gap-3 rounded-xl border border-yimory-border/80 bg-yimory-bg/50 p-3 text-xs"
+                        className="flex items-start gap-3 rounded-xl border border-[#EAE8E5] bg-[#FAF9F7] p-3 text-xs"
                       >
                         {proof.proof_url && (
                           <a
                             href={proof.proof_url}
                             target="_blank"
                             rel="noreferrer"
-                            className="shrink-0 overflow-hidden rounded-lg border border-yimory-border bg-white"
+                            className="shrink-0 overflow-hidden rounded-lg border border-[#EAE8E5] bg-white"
                           >
                             <img
                               src={proof.proof_url}
@@ -845,27 +1308,27 @@ export function AdminOrderDetailDrawer({
                         )}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium text-yimory-ink">
+                            <span className="font-semibold text-[#302D2B]">
                               เวอร์ชัน v{proof.version}
                             </span>
                             <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                                 proof.status === 'APPROVED'
-                                  ? 'bg-emerald-100 text-emerald-800'
+                                  ? 'bg-[#E5F6ED] text-[#146145]'
                                   : proof.status === 'REVISION'
-                                    ? 'bg-amber-100 text-amber-900'
-                                    : 'bg-purple-100 text-purple-800'
+                                    ? 'bg-[#FDF3DD] text-[#835611]'
+                                    : 'bg-[#F1EDFC] text-[#624696]'
                               }`}
                             >
                               {proof.status === 'APPROVED'
                                 ? 'ลูกค้ายืนยันแบบแล้ว'
                                 : proof.status === 'REVISION'
                                   ? 'ลูกค้าขอแก้ไข'
-                                  : 'รอลูกค้าตรวจแบบ'}
+                                  : 'รอตรวจแบบ'}
                             </span>
                           </div>
                           {proof.customer_feedback && (
-                            <p className="mt-1 whitespace-pre-wrap rounded-lg bg-white px-2.5 py-1.5 text-[11px] text-yimory-ink">
+                            <p className="mt-1 whitespace-pre-wrap rounded-lg bg-white px-2.5 py-1.5 text-[11px] text-[#302D2B]">
                               “{proof.customer_feedback}”
                             </p>
                           )}
@@ -876,12 +1339,12 @@ export function AdminOrderDetailDrawer({
                 )}
               </div>
 
-              {/* Files Manifest */}
-              <div className="card-minimal p-4">
-                <h3 className="mb-3 text-xs font-medium uppercase tracking-wider text-yimory-muted">
+              {/* 7. Files Manifest */}
+              <div className="rounded-2xl border border-[#EAE8E5] bg-white p-4">
+                <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[#78726D]">
                   รายการไฟล์ที่จะรวมใน ZIP ({detail.uploads.length}/{detail.slots.length})
                 </h3>
-                <div className="divide-y divide-yimory-border/60 text-xs">
+                <div className="divide-y divide-[#EAE8E5] text-xs">
                   {detail.slots.map((slot) => {
                     const u = uploadsBySlotId.get(slot.id);
                     const isLowRes = Boolean(
@@ -892,15 +1355,12 @@ export function AdminOrderDetailDrawer({
                     const isDup = Boolean(u && duplicateHashes.has(u.file_hash));
 
                     return (
-                      <div
-                        key={slot.id}
-                        className="flex items-center justify-between gap-3 py-2"
-                      >
+                      <div key={slot.id} className="flex items-center justify-between gap-3 py-2">
                         <div className="min-w-0">
-                          <div className="font-medium text-yimory-ink">
-                            {String(slot.sort_order).padStart(2, '0')} • {slot.label_display}
+                          <div className="font-medium text-[#302D2B]">
+                            {String(slot.sort_order).padStart(2, '0')} · {slot.label_display}
                           </div>
-                          <div className="truncate font-mono text-[11px] text-yimory-muted">
+                          <div className="truncate font-mono text-[11px] text-[#78726D]">
                             {u ? u.renamed_filename : 'ยังไม่ได้อัปโหลด'}
                           </div>
                         </div>
@@ -908,15 +1368,7 @@ export function AdminOrderDetailDrawer({
                           {u ? (
                             <>
                               {(isLowRes || isDup) && (
-                                <span
-                                  className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-900"
-                                  title={[
-                                    isLowRes ? 'ความละเอียดต่ำกว่า 800px' : '',
-                                    isDup ? 'รูปซ้ำในออเดอร์นี้' : '',
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' • ')}
-                                >
+                                <span className="inline-flex items-center gap-1 rounded-full bg-[#FDF3DD] px-2 py-0.5 text-[10px] font-semibold text-[#835611]">
                                   <AlertTriangle className="h-3 w-3" />
                                   {isLowRes && isDup
                                     ? 'เล็ก+ซ้ำ'
@@ -925,13 +1377,13 @@ export function AdminOrderDetailDrawer({
                                       : 'รูปซ้ำ'}
                                 </span>
                               )}
-                              <span className="text-[11px] text-yimory-muted">
-                                {u.width && u.height ? `${u.width}×${u.height}` : '-'} •{' '}
+                              <span className="text-[11px] text-[#78726D] tabular-nums">
+                                {u.width && u.height ? `${u.width}×${u.height}` : '-'} ·{' '}
                                 {(u.file_size_bytes / (1024 * 1024)).toFixed(2)} MB
                               </span>
                             </>
                           ) : (
-                            <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] text-stone-500">
+                            <span className="rounded-full bg-[#F0F1F2] px-2 py-0.5 text-[10px] text-[#515962]">
                               ว่าง
                             </span>
                           )}
@@ -942,14 +1394,13 @@ export function AdminOrderDetailDrawer({
                 </div>
               </div>
 
-              {/* Danger Zone: ล้างไฟล์รูปคืนพื้นที่ R2 / ลบออเดอร์ */}
+              {/* 8. Danger Zone: R2 cleanup / full delete */}
               <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-4">
-                <h3 className="text-xs font-medium uppercase tracking-wider text-rose-800">
-                  จัดการพื้นที่จัดเก็บ (Cloudflare R2) และลบออเดอร์
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-rose-800">
+                  จัดการพื้นที่จัดเก็บ (R2) และลบออเดอร์
                 </h3>
                 <p className="mt-1 text-[11px] leading-relaxed text-rose-900/80">
-                  เมื่อส่งมอบงานและ Export ZIP เรียบร้อยแล้ว แอดมินสามารถลบไฟล์รูปออกจาก R2 เพื่อคืนพื้นที่ได้ทันที
-                  (หากไม่ลบ ระบบจะลบอัตโนมัติหลัง 60 วัน)
+                  หลังส่งมอบงานและ Export ZIP แล้ว สามารถล้างไฟล์รูปเพื่อคืนพื้นที่ได้ทันที (ระบบลบอัตโนมัติหลัง 60 วัน)
                 </p>
 
                 {deleteError && (
@@ -967,16 +1418,16 @@ export function AdminOrderDetailDrawer({
                         (detail.uploads.length === 0 && (detail.proofs ?? []).length === 0)
                       }
                       onClick={() => setDeleteModeConfirm('files_only')}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-white px-3.5 py-1.5 text-xs font-medium text-amber-900 transition hover:scale-[1.02] hover:bg-amber-50 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-amber-300 bg-white px-3.5 text-xs font-semibold text-amber-900 transition hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      ล้างเฉพาะไฟล์รูปบน R2 (เก็บประวัติออเดอร์)
+                      ล้างเฉพาะไฟล์รูป R2
                     </button>
                     <button
                       type="button"
                       disabled={deleting}
                       onClick={() => setDeleteModeConfirm('full')}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:scale-[1.02] hover:bg-rose-700 active:scale-[0.96] disabled:opacity-50"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-rose-600 px-3.5 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       ลบออเดอร์นี้ทั้งหมด
@@ -984,12 +1435,12 @@ export function AdminOrderDetailDrawer({
                   </div>
                 ) : (
                   <div className="mt-3 rounded-xl border border-rose-300 bg-white p-3 text-xs">
-                    <p className="font-medium text-rose-900">
+                    <p className="font-semibold text-rose-900">
                       {deleteModeConfirm === 'files_only'
-                        ? `ยืนยันล้างไฟล์รูปและดราฟต์ทั้งหมดของ ${orderCode} ออกจาก Cloudflare R2?`
+                        ? `ยืนยันล้างไฟล์รูปและดราฟต์ทั้งหมดของ ${orderCode} ออกจาก R2?`
                         : `ยืนยันลบออเดอร์ ${orderCode} พร้อมไฟล์รูปทั้งหมดถาวร?`}
                     </p>
-                    <p className="mt-1 text-[11px] text-yimory-muted">
+                    <p className="mt-1 text-[11px] text-[#78726D]">
                       การลบนี้ไม่สามารถกู้คืนได้ กรุณาตรวจสอบว่าได้ Export ZIP เก็บไว้แล้ว
                     </p>
                     <div className="mt-3 flex gap-2">
@@ -997,7 +1448,7 @@ export function AdminOrderDetailDrawer({
                         type="button"
                         disabled={deleting}
                         onClick={() => setDeleteModeConfirm(null)}
-                        className="btn-secondary px-3 py-1.5 text-xs"
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#EAE8E5] bg-white px-4 text-xs font-semibold text-[#302D2B]"
                       >
                         ยกเลิก
                       </button>
@@ -1005,7 +1456,7 @@ export function AdminOrderDetailDrawer({
                         type="button"
                         disabled={deleting}
                         onClick={() => void handleConfirmDelete()}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-rose-700 active:scale-[0.96] disabled:opacity-50"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
                       >
                         {deleting ? (
                           <>
