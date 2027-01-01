@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { patchAdminOrder } from '../lib/api';
+import { loadBillSettings } from '../lib/bill';
 import {
   extractOrderEconomics,
   toEconomicsFieldValues,
@@ -106,6 +107,7 @@ export function AdminEditOrderModal({
   const [subtotal, setSubtotal] = useState<number>(initialEcon.subtotal);
   const [shippingFee, setShippingFee] = useState<number>(initialEcon.shippingFee);
   const [discount, setDiscount] = useState<number>(initialEcon.discount);
+  const [codFee, setCodFee] = useState<number>(initialEcon.codFee);
   const [paymentMethod, setPaymentMethod] = useState<OrderPaymentMethod>(initialEcon.paymentMethod);
 
   const [saving, setSaving] = useState(false);
@@ -123,7 +125,10 @@ export function AdminEditOrderModal({
     (it) => it.productId !== it.originalProductId && it.uploadCount > 0,
   );
   const totalItemsCount = existingItems.length + addedItems.length;
-  const grandTotal = Math.max(0, subtotal + shippingFee - discount);
+  const grandTotal = Math.max(
+    0,
+    subtotal + shippingFee + (paymentMethod === 'COD' ? codFee : 0) - discount,
+  );
 
   const recomputeSuggestedSubtotal = (
     nextExisting: EditableExistingItem[],
@@ -188,7 +193,7 @@ export function AdminEditOrderModal({
           subtotal,
           shippingFee,
           discount,
-          codFee: 0,
+          codFee: paymentMethod === 'COD' ? codFee : 0,
           grandTotal,
           paymentMethod,
         }),
@@ -519,7 +524,7 @@ export function AdminEditOrderModal({
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-[#302D2B]">ยอดเงินออเดอร์ (สถิติ)</span>
               <span className="rounded-full bg-[#E5F6ED] px-2.5 py-0.5 text-xs font-bold text-[#146145] tabular-nums">
-                สุทธิ ฿{grandTotal.toLocaleString('th-TH')}
+                {paymentMethod === 'COD' ? 'เก็บปลายทาง' : 'สุทธิ'} ฿{grandTotal.toLocaleString('th-TH')}
               </span>
             </div>
             <div className="grid grid-cols-3 gap-2">
@@ -568,16 +573,67 @@ export function AdminEditOrderModal({
                   <button
                     key={pm}
                     type="button"
-                    onClick={() => setPaymentMethod(pm)}
+                    onClick={() => {
+                      setPaymentMethod(pm);
+                      if (pm === 'COD' && codFee === 0) {
+                        const defCod = loadBillSettings().defaultCodFee;
+                        if (defCod > 0) setCodFee(defCod);
+                      }
+                    }}
                     className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold ${
-                      paymentMethod === pm ? 'bg-[#302D2B] text-white' : 'text-[#78726D]'
+                      paymentMethod === pm
+                        ? pm === 'COD'
+                          ? 'bg-[#F59E0B] text-white'
+                          : 'bg-[#302D2B] text-white'
+                        : 'text-[#78726D]'
                     }`}
                   >
-                    {pm === 'COD' ? 'COD' : 'โอนเงิน'}
+                    {pm === 'COD' ? 'ปลายทาง (COD)' : 'โอนเงิน'}
                   </button>
                 ))}
               </div>
             </div>
+
+            {paymentMethod === 'COD' && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-amber-950">
+                    ค่าธรรมเนียมเก็บปลายทาง (COD)
+                  </label>
+                  <div className="relative w-24">
+                    <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-amber-700">
+                      +฿
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={codFee === 0 ? '' : String(codFee)}
+                      onChange={(e) =>
+                        setCodFee(parseInt(e.target.value.replace(/\D/g, ''), 10) || 0)
+                      }
+                      placeholder="0"
+                      className="input-minimal bg-white py-1 pl-7 pr-2 text-right text-xs font-bold text-amber-950 tabular-nums"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {[0, 20, 30, 40, 50].map((fee) => (
+                    <button
+                      key={fee}
+                      type="button"
+                      onClick={() => setCodFee(fee)}
+                      className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition ${
+                        codFee === fee
+                          ? 'border-amber-600 bg-amber-600 text-white'
+                          : 'border-amber-300 bg-white text-amber-900 hover:bg-amber-100'
+                      }`}
+                    >
+                      {fee === 0 ? 'ฟรี' : `+${fee}.-`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

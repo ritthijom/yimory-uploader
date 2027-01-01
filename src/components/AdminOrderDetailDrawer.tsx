@@ -29,6 +29,7 @@ import {
   patchAdminOrder,
   requestAdminProofUploadUrl,
 } from '../lib/api';
+import { loadBillSettings } from '../lib/bill';
 import {
   extractOrderRecordEconomics,
   toEconomicsFieldValues,
@@ -175,6 +176,7 @@ export function AdminOrderDetailDrawer({
   const [econSubtotal, setEconSubtotal] = useState<number>(0);
   const [econShipping, setEconShipping] = useState<number>(0);
   const [econDiscount, setEconDiscount] = useState<number>(0);
+  const [econCodFee, setEconCodFee] = useState<number>(0);
   const [econPaymentMethod, setEconPaymentMethod] = useState<OrderPaymentMethod>('TRANSFER');
   const [savingEcon, setSavingEcon] = useState(false);
 
@@ -536,6 +538,7 @@ export function AdminOrderDetailDrawer({
     setEconSubtotal(resolvedEcon.subtotal);
     setEconShipping(resolvedEcon.shippingFee);
     setEconDiscount(resolvedEcon.discount);
+    setEconCodFee(resolvedEcon.codFee);
     setEconPaymentMethod(resolvedEcon.paymentMethod);
     setEditingEcon(true);
   };
@@ -545,12 +548,13 @@ export function AdminOrderDetailDrawer({
     setSavingEcon(true);
     setError(null);
     try {
-      const grandTotal = Math.max(0, econSubtotal + econShipping - econDiscount);
+      const effectiveCod = econPaymentMethod === 'COD' ? econCodFee : 0;
+      const grandTotal = Math.max(0, econSubtotal + econShipping + effectiveCod - econDiscount);
       const econFields = toEconomicsFieldValues({
         subtotal: econSubtotal,
         shippingFee: econShipping,
         discount: econDiscount,
-        codFee: 0,
+        codFee: effectiveCod,
         grandTotal,
         paymentMethod: econPaymentMethod,
       });
@@ -1359,8 +1363,18 @@ export function AdminOrderDetailDrawer({
                           >
                             {resolvedEcon.source === 'recorded' ? 'บันทึกจริง' : 'ประมาณการ'}
                           </span>
-                          <span className="text-[11px] text-[#78726D]">
-                            {resolvedEcon.paymentMethod === 'COD' ? 'COD' : 'โอนเงิน'}
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              resolvedEcon.paymentMethod === 'COD'
+                                ? 'bg-[#FEF3C7] text-[#92400E]'
+                                : 'bg-[#EFF6FF] text-[#1D4ED8]'
+                            }`}
+                          >
+                            {resolvedEcon.paymentMethod === 'COD'
+                              ? resolvedEcon.codFee > 0
+                                ? `ปลายทาง (ค่า COD ฿${resolvedEcon.codFee})`
+                                : 'ปลายทาง (COD)'
+                              : 'โอนเงิน'}
                           </span>
                         </div>
                       </div>
@@ -1419,20 +1433,70 @@ export function AdminOrderDetailDrawer({
                             />
                           </div>
                         </div>
+                        {econPaymentMethod === 'COD' && (
+                          <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-2.5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <label className="text-[11px] font-bold text-amber-950">
+                                ค่าธรรมเนียมเก็บปลายทาง (COD)
+                              </label>
+                              <div className="relative w-24">
+                                <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-amber-700">
+                                  +฿
+                                </span>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={econCodFee === 0 ? '' : String(econCodFee)}
+                                  onChange={(e) =>
+                                    setEconCodFee(
+                                      parseInt(e.target.value.replace(/\D/g, ''), 10) || 0,
+                                    )
+                                  }
+                                  placeholder="0"
+                                  className="input-minimal bg-white py-1 pl-7 pr-2 text-right text-xs font-bold text-amber-950 tabular-nums"
+                                />
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {[0, 20, 30, 40, 50].map((fee) => (
+                                <button
+                                  key={fee}
+                                  type="button"
+                                  onClick={() => setEconCodFee(fee)}
+                                  className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition ${
+                                    econCodFee === fee
+                                      ? 'border-amber-600 bg-amber-600 text-white'
+                                      : 'border-amber-300 bg-white text-amber-900 hover:bg-amber-100'
+                                  }`}
+                                >
+                                  {fee === 0 ? 'ฟรี' : `+${fee}.-`}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                         <div className="flex items-center justify-between gap-2">
                           <div className="inline-flex rounded-full border border-[#EAE8E5] bg-white p-0.5">
                             {(['TRANSFER', 'COD'] as const).map((pm) => (
                               <button
                                 key={pm}
                                 type="button"
-                                onClick={() => setEconPaymentMethod(pm)}
+                                onClick={() => {
+                                  setEconPaymentMethod(pm);
+                                  if (pm === 'COD' && econCodFee === 0) {
+                                    const defCod = loadBillSettings().defaultCodFee;
+                                    if (defCod > 0) setEconCodFee(defCod);
+                                  }
+                                }}
                                 className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                                   econPaymentMethod === pm
-                                    ? 'bg-[#302D2B] text-white'
+                                    ? pm === 'COD'
+                                      ? 'bg-[#F59E0B] text-white'
+                                      : 'bg-[#302D2B] text-white'
                                     : 'text-[#78726D]'
                                 }`}
                               >
-                                {pm === 'COD' ? 'COD' : 'โอนเงิน'}
+                                {pm === 'COD' ? 'ปลายทาง (COD)' : 'โอนเงิน'}
                               </button>
                             ))}
                           </div>
@@ -1448,7 +1512,13 @@ export function AdminOrderDetailDrawer({
                               <Check className="h-3.5 w-3.5" />
                             )}
                             บันทึกยอด ฿
-                            {Math.max(0, econSubtotal + econShipping - econDiscount).toLocaleString('th-TH')}
+                            {Math.max(
+                              0,
+                              econSubtotal +
+                                econShipping +
+                                (econPaymentMethod === 'COD' ? econCodFee : 0) -
+                                econDiscount,
+                            ).toLocaleString('th-TH')}
                           </button>
                         </div>
                       </div>

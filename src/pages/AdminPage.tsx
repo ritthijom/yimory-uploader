@@ -54,7 +54,7 @@ import {
   patchAdminOrder,
   type CreateAdminOrderItemInput,
 } from '../lib/api';
-import type { BillItem } from '../lib/bill';
+import { loadBillSettings, type BillItem } from '../lib/bill';
 import type { OrderEconomicsInput, OrderPaymentMethod } from '../lib/economics';
 import { exportOrderAsZip } from '../lib/imageUtils';
 import {
@@ -1749,6 +1749,9 @@ export function AdminPage() {
                   const channelLabel = normalizeChannel(order.channel);
                   const isPendingPayment = order.status === 'PENDING_PAYMENT';
                   const isCod = order.field_values?._econ_payment_method === 'COD';
+                  const codRecordedTotal = isCod
+                    ? parseInt(order.field_values?._econ_total ?? '', 10) || 0
+                    : 0;
                   const isPressing = pressingOrderId === order.id;
 
                   return (
@@ -1822,7 +1825,11 @@ export function AdminPage() {
                                   : 'bg-[#EFF6FF] text-[#1D4ED8]'
                               }`}
                             >
-                              {isCod ? 'ปลายทาง' : 'โอน'}
+                              {isCod
+                                ? codRecordedTotal > 0
+                                  ? `ปลายทาง ฿${codRecordedTotal.toLocaleString('th-TH')}`
+                                  : 'ปลายทาง'
+                                : 'โอน'}
                             </span>
                             <span className="hidden shrink-0 text-[#CFCBC6] min-[410px]:inline">
                               ·
@@ -1846,7 +1853,11 @@ export function AdminPage() {
                                   : 'bg-[#EFF6FF] text-[#1D4ED8]'
                               }`}
                             >
-                              {isCod ? 'ปลายทาง' : 'โอน'}
+                              {isCod
+                                ? codRecordedTotal > 0
+                                  ? `ปลายทาง ฿${codRecordedTotal.toLocaleString('th-TH')}`
+                                  : 'ปลายทาง'
+                                : 'โอน'}
                             </span>
                           )}
                           <span
@@ -1913,6 +1924,9 @@ export function AdminPage() {
                         const menuOpen = desktopRowMenuId === order.id;
                         const isPendingPayment = order.status === 'PENDING_PAYMENT';
                         const isCod = order.field_values?._econ_payment_method === 'COD';
+                        const codRecordedTotal = isCod
+                          ? parseInt(order.field_values?._econ_total ?? '', 10) || 0
+                          : 0;
 
                         return (
                           <tr
@@ -1950,7 +1964,11 @@ export function AdminPage() {
                                           : 'bg-[#EFF6FF] text-[#1D4ED8]'
                                       }`}
                                     >
-                                      {isCod ? 'ปลายทาง' : 'โอนเงิน'}
+                                      {isCod
+                                        ? codRecordedTotal > 0
+                                          ? `ปลายทาง ฿${codRecordedTotal.toLocaleString('th-TH')}`
+                                          : 'ปลายทาง'
+                                        : 'โอนเงิน'}
                                     </span>
                                   </p>
                                 </div>
@@ -2880,7 +2898,8 @@ export function AdminPage() {
                     ยอดเงินออเดอร์ (บันทึกเข้าสถิติ)
                   </span>
                   <span className="rounded-full bg-[#E5F6ED] px-2.5 py-0.5 text-xs font-bold text-[#146145] tabular-nums">
-                    สุทธิ ฿{effectiveCreateGrandTotal.toLocaleString('th-TH')}
+                    {newEconPaymentMethod === 'COD' ? 'ยอดเก็บปลายทาง' : 'สุทธิ'} ฿
+                    {effectiveCreateGrandTotal.toLocaleString('th-TH')}
                   </span>
                 </div>
 
@@ -2952,18 +2971,67 @@ export function AdminPage() {
                       <button
                         key={pm}
                         type="button"
-                        onClick={() => setNewEconPaymentMethod(pm)}
+                        onClick={() => {
+                          setNewEconPaymentMethod(pm);
+                          if (pm === 'COD' && newEconCodFee === 0) {
+                            const defCod = loadBillSettings().defaultCodFee;
+                            if (defCod > 0) setNewEconCodFee(defCod);
+                          }
+                        }}
                         className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold ${
                           newEconPaymentMethod === pm
-                            ? 'bg-[#302D2B] text-white'
+                            ? pm === 'COD'
+                              ? 'bg-[#F59E0B] text-white'
+                              : 'bg-[#302D2B] text-white'
                             : 'text-[#78726D]'
                         }`}
                       >
-                        {pm === 'COD' ? 'COD' : 'โอนเงิน'}
+                        {pm === 'COD' ? 'ปลายทาง (COD)' : 'โอนเงิน'}
                       </button>
                     ))}
                   </div>
                 </div>
+
+                {newEconPaymentMethod === 'COD' && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-bold text-amber-950">
+                        ค่าธรรมเนียมเก็บปลายทาง (COD)
+                      </label>
+                      <div className="relative w-24">
+                        <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-amber-700">
+                          +฿
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={newEconCodFee === 0 ? '' : String(newEconCodFee)}
+                          onChange={(e) =>
+                            setNewEconCodFee(parseInt(e.target.value.replace(/\D/g, ''), 10) || 0)
+                          }
+                          placeholder="0"
+                          className="input-minimal bg-white py-1 pl-7 pr-2 text-right text-xs font-bold text-amber-950 tabular-nums"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {[0, 20, 30, 40, 50].map((fee) => (
+                        <button
+                          key={fee}
+                          type="button"
+                          onClick={() => setNewEconCodFee(fee)}
+                          className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition ${
+                            newEconCodFee === fee
+                              ? 'border-amber-600 bg-amber-600 text-white'
+                              : 'border-amber-300 bg-white text-amber-900 hover:bg-amber-100'
+                          }`}
+                        >
+                          {fee === 0 ? 'ฟรี' : `+${fee}.-`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>
