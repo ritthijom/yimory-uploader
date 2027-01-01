@@ -910,6 +910,10 @@ export function AdminPage() {
         if (!directMatch && !bundleMatch) return false;
       }
       if (q) {
+        const payLabel =
+          order.field_values?._econ_payment_method === 'COD'
+            ? 'cod ปลายทาง เก็บเงินปลายทาง'
+            : 'transfer โอน โอนเงิน';
         const haystacks = [
           order.customer_name ?? '',
           order.order_code ?? '',
@@ -917,6 +921,7 @@ export function AdminPage() {
           order.products?.name ?? '',
           order.field_values?.shipping_name ?? '',
           order.field_values?.shipping_phone ?? '',
+          payLabel,
           ...(order.bundle_items ?? []).flatMap((b) => [
             b.product_name ?? '',
             b.item_label ?? '',
@@ -1743,6 +1748,7 @@ export function AdminPage() {
                   const shortProduct = getShortProductName(order.products?.name);
                   const channelLabel = normalizeChannel(order.channel);
                   const isPendingPayment = order.status === 'PENDING_PAYMENT';
+                  const isCod = order.field_values?._econ_payment_method === 'COD';
                   const isPressing = pressingOrderId === order.id;
 
                   return (
@@ -1803,32 +1809,54 @@ export function AdminPage() {
                           )}
                         </div>
 
-                        {/* Line 3: Order code · Channel · Date (hidden in compact view; date hides first on narrow <390px) */}
+                        {/* Line 3: Order code · Channel · Payment · Date (hidden in compact view; date hides first on narrow <390px) */}
                         {!compactView && (
-                          <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[13px] leading-tight text-[#78726D]">
+                          <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[12.5px] leading-tight text-[#78726D]">
                             <span className="truncate font-mono">{order.order_code}</span>
                             <span className="shrink-0 text-[#CFCBC6]">·</span>
                             <span className="shrink-0 font-medium">{channelLabel}</span>
-                            <span className="hidden shrink-0 text-[#CFCBC6] min-[390px]:inline">
+                            <span
+                              className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                                isCod
+                                  ? 'bg-[#FEF3C7] text-[#92400E] ring-1 ring-[#F59E0B]/35'
+                                  : 'bg-[#EFF6FF] text-[#1D4ED8]'
+                              }`}
+                            >
+                              {isCod ? 'ปลายทาง' : 'โอน'}
+                            </span>
+                            <span className="hidden shrink-0 text-[#CFCBC6] min-[410px]:inline">
                               ·
                             </span>
-                            <span className="hidden shrink-0 whitespace-nowrap min-[390px]:inline">
+                            <span className="hidden shrink-0 whitespace-nowrap min-[410px]:inline">
                               {formatThaiDate(order.created_at)}
                             </span>
                           </div>
                         )}
                       </div>
 
-                      {/* Right: Single Status Badge + Photo Count (never collides with customer name) */}
+                      {/* Right: Single Status Badge + Photo Count (plus payment pill in compact view) */}
                       <div className="flex shrink-0 flex-col items-end justify-center gap-1.5 pl-1">
                         <StatusBadge status={order.status} compact />
-                        <span
-                          className={`text-xs font-semibold tabular-nums ${
-                            progress.isComplete ? 'text-[#146145]' : 'text-[#78726D]'
-                          }`}
-                        >
-                          {progress.text}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {compactView && (
+                            <span
+                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                                isCod
+                                  ? 'bg-[#FEF3C7] text-[#92400E] ring-1 ring-[#F59E0B]/35'
+                                  : 'bg-[#EFF6FF] text-[#1D4ED8]'
+                              }`}
+                            >
+                              {isCod ? 'ปลายทาง' : 'โอน'}
+                            </span>
+                          )}
+                          <span
+                            className={`text-xs font-semibold tabular-nums ${
+                              progress.isComplete ? 'text-[#146145]' : 'text-[#78726D]'
+                            }`}
+                          >
+                            {progress.text}
+                          </span>
+                        </div>
                       </div>
                     </button>
                   );
@@ -1884,6 +1912,7 @@ export function AdminPage() {
                         const isExporting = exportingCode === order.order_code;
                         const menuOpen = desktopRowMenuId === order.id;
                         const isPendingPayment = order.status === 'PENDING_PAYMENT';
+                        const isCod = order.field_values?._econ_payment_method === 'COD';
 
                         return (
                           <tr
@@ -1913,6 +1942,15 @@ export function AdminPage() {
                                     <span>·</span>
                                     <span className="font-semibold">
                                       {normalizeChannel(order.channel)}
+                                    </span>
+                                    <span
+                                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                                        isCod
+                                          ? 'bg-[#FEF3C7] text-[#92400E] ring-1 ring-[#F59E0B]/35'
+                                          : 'bg-[#EFF6FF] text-[#1D4ED8]'
+                                      }`}
+                                    >
+                                      {isCod ? 'ปลายทาง' : 'โอนเงิน'}
                                     </span>
                                   </p>
                                 </div>

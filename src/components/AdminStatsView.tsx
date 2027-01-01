@@ -92,6 +92,7 @@ export function AdminStatsView({
 }: AdminStatsViewProps) {
   const [period, setPeriod] = useState<StatsPeriod>('this_month');
   const [channelFilter, setChannelFilter] = useState<string>('ALL');
+  const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'TRANSFER' | 'COD'>('ALL');
 
   // Bulk R2 cleanup for shipped orders (keep economic numbers, remove heavy images)
   const [confirmCleanOpen, setConfirmCleanOpen] = useState(false);
@@ -108,9 +109,13 @@ export function AdminStatsView({
       if (start !== null && ts < start) return false;
       if (end !== null && ts >= end) return false;
       if (channelFilter !== 'ALL' && normalizeChannel(o.channel) !== channelFilter) return false;
+      if (paymentFilter !== 'ALL') {
+        const pm = o.field_values?._econ_payment_method === 'COD' ? 'COD' : 'TRANSFER';
+        if (pm !== paymentFilter) return false;
+      }
       return true;
     });
-  }, [orders, period, channelFilter]);
+  }, [orders, period, channelFilter, paymentFilter]);
 
   const stats = useMemo(() => {
     const activeOrders = filteredOrders.filter((o) => o.status !== 'CANCELLED');
@@ -128,6 +133,10 @@ export function AdminStatsView({
     let pendingPaymentRevenue = 0;
     let shippedCount = 0;
     let paidRevenue = 0;
+    let transferCount = 0;
+    let transferRevenue = 0;
+    let codCount = 0;
+    let codRevenue = 0;
 
     const statusCounts: Partial<Record<OrderStatus, number>> = {};
     const channelMap = new Map<string, { orders: number; revenue: number }>();
@@ -154,6 +163,14 @@ export function AdminStatsView({
 
       if (econ.source === 'recorded') recordedCount += 1;
       else estimatedCount += 1;
+
+      if (econ.paymentMethod === 'COD') {
+        codCount += 1;
+        codRevenue += econ.grandTotal;
+      } else {
+        transferCount += 1;
+        transferRevenue += econ.grandTotal;
+      }
 
       statusCounts[order.status] = (statusCounts[order.status] ?? 0) + 1;
       if (order.status === 'PENDING_PAYMENT') {
@@ -311,6 +328,10 @@ export function AdminStatsView({
       pendingPaymentRevenue,
       paidRevenue,
       shippedCount,
+      transferCount,
+      transferRevenue,
+      codCount,
+      codRevenue,
       statusCounts,
       channels,
       topProducts,
@@ -438,6 +459,34 @@ export function AdminStatsView({
             );
           })}
         </div>
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F0EDE8] pt-2.5">
+          <span className="mr-1 text-[11px] font-semibold text-[#78726D]">วิธีชำระ:</span>
+          {(
+            [
+              { key: 'ALL', label: 'ทั้งหมด' },
+              { key: 'TRANSFER', label: 'โอนเงิน' },
+              { key: 'COD', label: 'ปลายทาง (COD)' },
+            ] as const
+          ).map((pm) => {
+            const active = paymentFilter === pm.key;
+            return (
+              <button
+                key={pm.key}
+                type="button"
+                onClick={() => setPaymentFilter(pm.key)}
+                className={`min-h-[30px] rounded-full border px-2.5 text-[11px] font-semibold transition ${
+                  active
+                    ? pm.key === 'COD'
+                      ? 'border-[#F59E0B] bg-[#FEF3C7] text-[#92400E]'
+                      : 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                    : 'border-[#EAE8E5] bg-white text-[#5A544F] hover:bg-[#FAF9F7]'
+                }`}
+              >
+                {pm.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Hero KPI Cards (2x2 mobile / 4-col desktop) */}
@@ -528,6 +577,81 @@ export function AdminStatsView({
           </p>
         </div>
       )}
+
+      {/* Payment Method Breakdown: โอนเงิน vs ปลายทาง (COD) */}
+      <div className="rounded-2xl border border-[#EAE8E5] bg-white p-4 sm:p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-[#302D2B]">สัดส่วนวิธีชำระเงิน (โอนเงิน vs ปลายทาง)</h2>
+          <span className="text-[11px] font-semibold text-[#78726D]">
+            {stats.activeCount} ออเดอร์
+          </span>
+        </div>
+
+        {(() => {
+          const transferPct =
+            stats.totalRevenue > 0
+              ? Math.round((stats.transferRevenue / stats.totalRevenue) * 100)
+              : stats.activeCount > 0
+                ? Math.round((stats.transferCount / stats.activeCount) * 100)
+                : 0;
+          const codPct = stats.activeCount > 0 ? Math.max(0, 100 - transferPct) : 0;
+
+          return (
+            <div className="space-y-3">
+              <div className="flex h-3 w-full overflow-hidden rounded-full bg-[#F5F3F0]">
+                {stats.transferCount > 0 && (
+                  <div
+                    style={{ width: `${Math.max(4, transferPct)}%` }}
+                    className="bg-[#2563EB] transition-all duration-300"
+                    title={`โอนเงิน: ${formatMoney(stats.transferRevenue)} (${transferPct}%)`}
+                  />
+                )}
+                {stats.codCount > 0 && (
+                  <div
+                    style={{ width: `${Math.max(4, codPct)}%` }}
+                    className="bg-[#F59E0B] transition-all duration-300"
+                    title={`ปลายทาง: ${formatMoney(stats.codRevenue)} (${codPct}%)`}
+                  />
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-xl border border-[#DBEAFE] bg-[#EFF6FF]/65 p-3">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1D4ED8]">
+                      <span className="h-2.5 w-2.5 rounded-full bg-[#2563EB]" />
+                      โอนเงิน
+                    </span>
+                    <span className="text-[11px] font-bold text-[#1D4ED8] tabular-nums">
+                      {transferPct}%
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-lg font-bold text-[#302D2B] tabular-nums">
+                    {formatMoney(stats.transferRevenue)}
+                  </p>
+                  <p className="text-[11px] text-[#5A544F]">{stats.transferCount} ออเดอร์</p>
+                </div>
+
+                <div className="rounded-xl border border-[#FDE68A] bg-[#FEF3C7]/65 p-3">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#92400E]">
+                      <span className="h-2.5 w-2.5 rounded-full bg-[#F59E0B]" />
+                      ปลายทาง (COD)
+                    </span>
+                    <span className="text-[11px] font-bold text-[#92400E] tabular-nums">
+                      {codPct}%
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-lg font-bold text-[#302D2B] tabular-nums">
+                    {formatMoney(stats.codRevenue)}
+                  </p>
+                  <p className="text-[11px] text-[#5A544F]">{stats.codCount} ออเดอร์</p>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+      </div>
 
       {/* Revenue Trend Bar Chart */}
       <div className="rounded-2xl border border-[#EAE8E5] bg-white p-4 sm:p-5">
@@ -786,11 +910,20 @@ export function AdminStatsView({
                 className="flex min-h-[64px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[#FAF9F7]"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <p className="truncate text-sm font-bold text-[#302D2B]">
                       {order.customer_name || 'ไม่ระบุชื่อลูกค้า'}
                     </p>
                     <StatusBadge status={order.status} compact />
+                    <span
+                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                        econ.paymentMethod === 'COD'
+                          ? 'bg-[#FEF3C7] text-[#92400E] ring-1 ring-[#F59E0B]/35'
+                          : 'bg-[#EFF6FF] text-[#1D4ED8]'
+                      }`}
+                    >
+                      {econ.paymentMethod === 'COD' ? 'ปลายทาง' : 'โอน'}
+                    </span>
                   </div>
                   <p className="mt-0.5 truncate text-xs text-[#78726D]">
                     {getShortProductName(order.products?.name)}
