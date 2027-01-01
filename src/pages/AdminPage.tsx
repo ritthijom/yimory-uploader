@@ -67,6 +67,7 @@ const LOCAL_LINKS_STORAGE_KEY = 'yimory_admin_order_links_v1';
 const COMPACT_VIEW_STORAGE_KEY = 'yimory_admin_orders_compact_v1';
 
 const OTHER_STATUSES: OrderStatus[] = [
+  'PENDING_PAYMENT',
   'DRAFTING',
   'WAITING_APPROVAL',
   'APPROVED',
@@ -265,6 +266,9 @@ export function AdminPage() {
   const [newExternalRef, setNewExternalRef] = useState('');
   const [newCustomerNote, setNewCustomerNote] = useState('');
   const [newInitialFrameCount, setNewInitialFrameCount] = useState<number>(2);
+  const [newInitialStatus, setNewInitialStatus] = useState<'PENDING_UPLOAD' | 'PENDING_PAYMENT'>(
+    'PENDING_UPLOAD',
+  );
   const [preselectVariants, setPreselectVariants] = useState(false);
   const [newSelectedVariant, setNewSelectedVariant] = useState<Record<string, string>>({});
   const [createdLink, setCreatedLink] = useState<{
@@ -455,6 +459,7 @@ export function AdminPage() {
         initialFrameCount: isUnlimitedPairProduct(selectedCreateProduct)
           ? Math.max(2, Math.ceil(newInitialFrameCount / 2) * 2)
           : undefined,
+        initialStatus: newInitialStatus,
         customerNote: newCustomerNote.trim() || undefined,
       });
 
@@ -477,6 +482,7 @@ export function AdminPage() {
       setNewExternalRef('');
       setNewCustomerNote('');
       setNewInitialFrameCount(2);
+      setNewInitialStatus('PENDING_UPLOAD');
       setPreselectVariants(false);
       await loadDashboardData();
       setShowCreateModal(false);
@@ -638,6 +644,7 @@ export function AdminPage() {
   const scopedStatusCounts = useMemo(() => {
     const counts: Record<string, number> = {
       ALL: scopedWithoutStatus.length,
+      PENDING_PAYMENT: 0,
       PENDING_UPLOAD: 0,
       SUBMITTED: 0,
       DRAFTING: 0,
@@ -1218,9 +1225,11 @@ export function AdminPage() {
                   aria-selected={isOtherStatusSelected}
                   onClick={() => setShowOtherStatusPicker(true)}
                   className={`inline-flex min-h-[44px] min-w-0 flex-auto items-center justify-center gap-0.5 whitespace-nowrap rounded-full px-2 text-[11.5px] font-semibold transition min-[360px]:gap-1 min-[360px]:px-2.5 min-[360px]:text-xs sm:flex-none sm:px-3.5 sm:text-sm ${
-                    isOtherStatusSelected
-                      ? 'bg-[#C65137] text-white'
-                      : 'bg-[#F7F6F4] text-[#5A544F] hover:bg-[#EFECE8]'
+                    statusFilter === 'PENDING_PAYMENT'
+                      ? 'bg-[#FF5500] text-white shadow-[0_2px_10px_rgba(255,85,0,0.35)]'
+                      : isOtherStatusSelected
+                        ? 'bg-[#C65137] text-white'
+                        : 'bg-[#F7F6F4] text-[#5A544F] hover:bg-[#EFECE8]'
                   }`}
                 >
                   <span className="truncate">
@@ -1240,6 +1249,21 @@ export function AdminPage() {
                   <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" />
                 </button>
               </div>
+
+              {/* Vivid 1-Tap Pill whenever any orders are waiting for payment */}
+              {(scopedStatusCounts.PENDING_PAYMENT ?? 0) > 0 &&
+                statusFilter !== 'PENDING_PAYMENT' && (
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      onClick={() => setStatusFilter('PENDING_PAYMENT')}
+                      className="inline-flex min-h-[36px] items-center gap-2 rounded-full bg-[#FF5500] px-3.5 py-1 text-xs font-bold text-white shadow-[0_3px_12px_rgba(255,85,0,0.34)] transition hover:bg-[#E54C00] active:scale-[0.97]"
+                    >
+                      <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                      <span>รอโอนเงิน {scopedStatusCounts.PENDING_PAYMENT} ออเดอร์ · แตะเพื่อดู</span>
+                    </button>
+                  </div>
+                )}
 
               {/* Active Filters Summary Bar (only shown when channel/product/sort applied) */}
               {activeFilterCount > 0 && (
@@ -1333,15 +1357,18 @@ export function AdminPage() {
                   const progress = formatPhotoProgress(order);
                   const shortProduct = getShortProductName(order.products?.name);
                   const channelLabel = normalizeChannel(order.channel);
+                  const isPendingPayment = order.status === 'PENDING_PAYMENT';
 
                   return (
                     <button
                       key={order.id}
                       type="button"
                       onClick={() => setSelectedOrderCode(order.order_code)}
-                      className={`flex w-full items-center gap-3 px-4 text-left transition-colors hover:bg-[#FAF9F7] active:bg-[#F3F1EE] ${
-                        compactView ? 'min-h-[60px] py-3' : 'min-h-[82px] py-3.5'
-                      }`}
+                      className={`flex w-full items-center gap-3 px-4 text-left transition-colors ${
+                        isPendingPayment
+                          ? 'border-l-4 border-l-[#FF5500] bg-[#FFF7F2] hover:bg-[#FFEEE4] active:bg-[#FFE5D6]'
+                          : 'hover:bg-[#FAF9F7] active:bg-[#F3F1EE]'
+                      } ${compactView ? 'min-h-[60px] py-3' : 'min-h-[82px] py-3.5'}`}
                     >
                       {/* Left: Symbolic Product Icon (48px, hidden in compact view & ultra-narrow <350px) */}
                       {!compactView && (
@@ -1440,12 +1467,17 @@ export function AdminPage() {
                         const isRowCopied = copiedRowCode === order.order_code;
                         const isExporting = exportingCode === order.order_code;
                         const menuOpen = desktopRowMenuId === order.id;
+                        const isPendingPayment = order.status === 'PENDING_PAYMENT';
 
                         return (
                           <tr
                             key={order.id}
                             onClick={() => setSelectedOrderCode(order.order_code)}
-                            className="cursor-pointer transition-colors hover:bg-[#FAF9F7]"
+                            className={`cursor-pointer transition-colors ${
+                              isPendingPayment
+                                ? 'bg-[#FFF7F2] hover:bg-[#FFEEE4]'
+                                : 'hover:bg-[#FAF9F7]'
+                            }`}
                           >
                             {/* ลูกค้า */}
                             <td className="px-4 py-3.5">
@@ -1948,6 +1980,36 @@ export function AdminPage() {
                     placeholder="ชื่อเล่นหรือชื่อแชทลูกค้า"
                     className="input-minimal"
                   />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-[#302D2B]">
+                  สถานะเริ่มต้นของออเดอร์
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNewInitialStatus('PENDING_UPLOAD')}
+                    className={`min-h-[44px] rounded-xl border text-xs font-semibold transition ${
+                      newInitialStatus === 'PENDING_UPLOAD'
+                        ? 'border-[#302D2B] bg-[#302D2B] text-white'
+                        : 'border-[#EAE8E5] bg-white text-[#302D2B] hover:bg-[#F7F6F4]'
+                    }`}
+                  >
+                    โอนแล้ว (รอส่งรูป)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewInitialStatus('PENDING_PAYMENT')}
+                    className={`min-h-[44px] rounded-xl border text-xs font-bold transition ${
+                      newInitialStatus === 'PENDING_PAYMENT'
+                        ? 'border-[#E04800] bg-[#FF5500] text-white shadow-[0_2px_10px_rgba(255,85,0,0.35)]'
+                        : 'border-[#FF5500]/45 bg-[#FFF7F2] text-[#E04800] hover:bg-[#FFECE0]'
+                    }`}
+                  >
+                    รอโอนเงิน
+                  </button>
                 </div>
               </div>
 

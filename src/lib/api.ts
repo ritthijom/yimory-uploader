@@ -300,6 +300,7 @@ export function createAdminOrder(
     customerName?: string;
     selectedVariant?: Record<string, string>;
     initialFrameCount?: number;
+    initialStatus?: 'PENDING_UPLOAD' | 'PENDING_PAYMENT';
     customerNote?: string;
   },
 ): Promise<{ order: Order; uploadToken: string; uploadPath: string }> {

@@ -11,6 +11,11 @@ import {
 } from '../../_lib/ensureFrame4x6';
 import type { Env } from '../../_lib/env';
 import { errorResponse, jsonResponse, parseJsonBody } from '../../_lib/http';
+import {
+  applyEffectiveStatusToOrder,
+  PENDING_PAYMENT_STATUS,
+  resolveEffectiveOrderStatus,
+} from '../../_lib/orderStatus';
 
 const VALID_CHANNELS = new Set([
   'FB',
@@ -131,7 +136,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     .order('created_at', { ascending: false })
     .limit(500);
 
-  if (statusFilter && statusFilter !== 'ALL') {
+  if (statusFilter && statusFilter !== 'ALL' && statusFilter !== PENDING_PAYMENT_STATUS) {
     query = query.eq('status', statusFilter);
   }
 
@@ -175,7 +180,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     productSlotTotals.set(row.product_id, cur);
   }
 
-  const formatted = (orders ?? []).map((row) => {
+  const formattedRaw = (orders ?? []).map((row) => {
     const uploadsArr = Array.isArray(row.order_uploads) ? row.order_uploads : [];
     const counts = productSlotTotals.get(row.product_id) ?? { total: 0, required: 0 };
     const prod = (Array.isArray(row.products) ? row.products[0] : row.products) as
@@ -184,8 +189,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     const isUnlimited =
       prod?.layout_type === 'unlimited_pairs' || prod?.slug === 'frame-4x6-pair';
     const { order_uploads: _u, ...rest } = row;
+    const effectiveStatus = resolveEffectiveOrderStatus({
+      status: String(rest.status ?? ''),
+      field_values: (rest.field_values as Record<string, string> | null) ?? null,
+    });
     return {
       ...rest,
+      status: effectiveStatus,
       upload_count: uploadsArr.length,
       total_slots: isUnlimited
         ? Math.max(2, Math.ceil(uploadsArr.length / 2) * 2)
@@ -194,11 +204,21 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     };
   });
 
+  const formatted =
+    statusFilter && statusFilter !== 'ALL'
+      ? formattedRaw.filter((row) => row.status === statusFilter)
+      : formattedRaw;
+
+  const effectiveSubmittedInList = formattedRaw.filter((row) => row.status === 'SUBMITTED').length;
+
   return jsonResponse({
     admin: auth.admin,
     orders: formatted,
     meta: {
-      storeSubmittedCount,
+      storeSubmittedCount:
+        !statusFilter || statusFilter === 'ALL'
+          ? Math.min(storeSubmittedCount, effectiveSubmittedInList)
+          : storeSubmittedCount,
       totalMatching: formatted.length,
     },
   });
@@ -213,6 +233,7 @@ interface CreateOrderBody {
   customerName?: string;
   selectedVariant?: Record<string, string>;
   initialFrameCount?: number;
+  initialStatus?: 'PENDING_UPLOAD' | 'PENDING_PAYMENT';
   customerNote?: string;
 }
 
@@ -302,27 +323,50 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
   }
 
-  const { data: created, error: insertError } = await auth.supabase
+  const requestedStatus =
+    body.initialStatus === PENDING_PAYMENT_STATUS ? PENDING_PAYMENT_STATUS : 'PENDING_UPLOAD';
+
+  const insertPayload = {
+    order_code: orderCode,
+    access_token_hash: accessTokenHash,
+    upload_link_path: uploadPath,
+    channel,
+    external_ref: body.externalRef?.trim() || null,
+    customer_name: body.customerName?.trim() || null,
+    product_id: productRes.data.id,
+    selected_variant: {
+      ...defaultVariant,
+      ...(body.selectedVariant ?? {}),
+    },
+    field_values: defaultFieldValues,
+    customer_note: body.customerNote?.trim() || null,
+    status: requestedStatus,
+    ...(createdAtIso ? { created_at: createdAtIso } : {}),
+  };
+
+  let { data: created, error: insertError } = await auth.supabase
     .from('orders')
-    .insert({
-      order_code: orderCode,
-      access_token_hash: accessTokenHash,
-      upload_link_path: uploadPath,
-      channel,
-      external_ref: body.externalRef?.trim() || null,
-      customer_name: body.customerName?.trim() || null,
-      product_id: productRes.data.id,
-      selected_variant: {
-        ...defaultVariant,
-        ...(body.selectedVariant ?? {}),
-      },
-      field_values: defaultFieldValues,
-      customer_note: body.customerNote?.trim() || null,
-      status: 'PENDING_UPLOAD',
-      ...(createdAtIso ? { created_at: createdAtIso } : {}),
-    })
+    .insert(insertPayload)
     .select('*')
     .single();
+
+  // Graceful fallback if DB orders_status_check constraint has not added PENDING_PAYMENT yet
+  if (insertError?.code === '23514' && requestedStatus === PENDING_PAYMENT_STATUS) {
+    const retry = await auth.supabase
+      .from('orders')
+      .insert({
+        ...insertPayload,
+        status: 'PENDING_UPLOAD',
+        field_values: {
+          ...defaultFieldValues,
+          status_override: PENDING_PAYMENT_STATUS,
+        },
+      })
+      .select('*')
+      .single();
+    created = retry.data;
+    insertError = retry.error;
+  }
 
   if (insertError || !created) {
     if (insertError?.code === '23505') {
@@ -337,10 +381,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   return jsonResponse(
     {
-      order: {
+      order: applyEffectiveStatusToOrder({
         ...sanitizeOrderForCustomer(created),
         upload_link_path: uploadPath,
-      },
+      }),
       uploadToken: rawToken,
       uploadPath,
     },

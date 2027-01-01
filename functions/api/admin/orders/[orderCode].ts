@@ -1,9 +1,14 @@
 import { authenticateAdminRequest, sanitizeOrderForCustomer } from '../../../_lib/auth';
 import type { Env } from '../../../_lib/env';
 import { errorResponse, jsonResponse, parseJsonBody } from '../../../_lib/http';
+import {
+  applyEffectiveStatusToOrder,
+  PENDING_PAYMENT_STATUS,
+} from '../../../_lib/orderStatus';
 import { createPresignedGetUrl, deleteR2Object } from '../../../_lib/r2';
 
 const VALID_STATUSES = new Set([
+  'PENDING_PAYMENT',
   'PENDING_UPLOAD',
   'SUBMITTED',
   'DRAFTING',
@@ -69,7 +74,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   ]);
 
   return jsonResponse({
-    order: sanitizeOrderForCustomer(order),
+    order: applyEffectiveStatusToOrder(sanitizeOrderForCustomer(order)),
     product: productRes.data,
     slots: slotsRes.data ?? [],
     fields: fieldsRes.data ?? [],
@@ -100,13 +105,48 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     updated_at: new Date().toISOString(),
   };
 
+  const needsCurrentOrder =
+    body.status !== undefined || (body.field_values && typeof body.field_values === 'object');
+  const currentOrderRes = needsCurrentOrder
+    ? await auth.supabase
+        .from('orders')
+        .select('status, field_values')
+        .eq('order_code', orderCode)
+        .maybeSingle()
+    : null;
+
+  const existingFieldValues: Record<string, string> = {
+    ...((currentOrderRes?.data?.field_values as Record<string, string> | null) ?? {}),
+  };
+
+  if (body.field_values && typeof body.field_values === 'object') {
+    Object.assign(existingFieldValues, body.field_values);
+    updates.field_values = existingFieldValues;
+  }
+
   if (body.status !== undefined) {
     if (!VALID_STATUSES.has(body.status)) {
       return errorResponse('สถานะออเดอร์ไม่ถูกต้อง', 400, 'INVALID_STATUS');
     }
-    updates.status = body.status;
-    if (body.status === 'SHIPPED') {
-      updates.shipped_at = new Date().toISOString();
+
+    if (body.status === PENDING_PAYMENT_STATUS) {
+      // Clear any previous override before attempting native status write
+      const cleanFields = { ...existingFieldValues };
+      delete cleanFields.status_override;
+      updates.status = PENDING_PAYMENT_STATUS;
+      if (existingFieldValues.status_override) {
+        updates.field_values = cleanFields;
+      }
+    } else {
+      updates.status = body.status;
+      if (body.status === 'SHIPPED') {
+        updates.shipped_at = new Date().toISOString();
+      }
+      if (existingFieldValues.status_override) {
+        const cleanFields = { ...existingFieldValues };
+        delete cleanFields.status_override;
+        updates.field_values = cleanFields;
+      }
     }
   }
 
@@ -114,25 +154,32 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (body.external_ref !== undefined) updates.external_ref = body.external_ref;
   if (body.customer_note !== undefined) updates.customer_note = body.customer_note;
 
-  if (body.field_values && typeof body.field_values === 'object') {
-    const { data: currentOrder } = await auth.supabase
-      .from('orders')
-      .select('field_values')
-      .eq('order_code', orderCode)
-      .maybeSingle();
-
-    updates.field_values = {
-      ...((currentOrder?.field_values as Record<string, string> | null) ?? {}),
-      ...body.field_values,
-    };
-  }
-
-  const { data: updated, error } = await auth.supabase
+  let { data: updated, error } = await auth.supabase
     .from('orders')
     .update(updates)
     .eq('order_code', orderCode)
     .select('*')
     .maybeSingle();
+
+  // Graceful fallback if live DB orders_status_check constraint has not been migrated yet (Postgres 23514)
+  if (error?.code === '23514' && body.status === PENDING_PAYMENT_STATUS) {
+    const fallbackUpdates: Record<string, unknown> = {
+      ...updates,
+      field_values: {
+        ...existingFieldValues,
+        status_override: PENDING_PAYMENT_STATUS,
+      },
+    };
+    delete fallbackUpdates.status;
+    const retry = await auth.supabase
+      .from('orders')
+      .update(fallbackUpdates)
+      .eq('order_code', orderCode)
+      .select('*')
+      .maybeSingle();
+    updated = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     return errorResponse('ไม่สามารถอัปเดตสถานะออเดอร์ได้', 500, 'DB_ERROR');
@@ -143,7 +190,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
 
   return jsonResponse({
-    order: sanitizeOrderForCustomer(updated),
+    order: applyEffectiveStatusToOrder(sanitizeOrderForCustomer(updated)),
   });
 };
 

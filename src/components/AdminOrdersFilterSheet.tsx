@@ -16,6 +16,7 @@ export const ORDER_SORT_OPTIONS: { value: OrderSortOption; label: string }[] = [
 ];
 
 const ALL_STATUSES: OrderStatus[] = [
+  'PENDING_PAYMENT',
   'PENDING_UPLOAD',
   'SUBMITTED',
   'DRAFTING',
@@ -113,6 +114,7 @@ export function AdminOrdersFilterSheet({
               {ALL_STATUSES.map((st) => {
                 const active = statusFilter === st;
                 const count = statusCounts[st] ?? 0;
+                const isPayment = st === 'PENDING_PAYMENT';
                 return (
                   <button
                     key={st}
@@ -120,8 +122,12 @@ export function AdminOrdersFilterSheet({
                     onClick={() => onChangeStatus(st)}
                     className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium transition active:scale-[0.97] ${
                       active
-                        ? 'border-[#C65137] bg-[#C65137] text-white'
-                        : 'border-[#EAE8E5] bg-white text-[#302D2B] hover:bg-[#F7F6F4]'
+                        ? isPayment
+                          ? 'border-[#E04800] bg-[#FF5500] text-white shadow-[0_3px_10px_rgba(255,85,0,0.35)]'
+                          : 'border-[#C65137] bg-[#C65137] text-white'
+                        : isPayment
+                          ? 'border-[#FF5500]/60 bg-[#FFF3EC] text-[#E04800] font-semibold hover:bg-[#FFE6D6]'
+                          : 'border-[#EAE8E5] bg-white text-[#302D2B] hover:bg-[#F7F6F4]'
                     }`}
                   >
                     <span>{ORDER_STATUS_META[st].shortLabel}</span>

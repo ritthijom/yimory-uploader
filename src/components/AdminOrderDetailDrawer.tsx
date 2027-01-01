@@ -56,6 +56,7 @@ import { StatusBadge } from './StatusBadge';
 import { WarmSelect } from './WarmSelect';
 
 const ALL_STATUSES: OrderStatus[] = [
+  'PENDING_PAYMENT',
   'PENDING_UPLOAD',
   'SUBMITTED',
   'DRAFTING',
@@ -535,6 +536,38 @@ export function AdminOrderDetailDrawer({
               {/* 1. Status-Driven Primary Action Card */}
               <div className="rounded-2xl border border-[#EAE8E5] bg-white p-4">
                 <div className="flex flex-wrap items-center gap-2">
+                  {/* รอโอนเงิน -> ยืนยันรับโอนแล้ว (สลับไป รอส่งรูป หรือ ส่งรูปแล้ว ตามรูปที่มี) */}
+                  {detail.order.status === 'PENDING_PAYMENT' && (
+                    <div className="w-full space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-[#FF5500]/35 bg-[#FFF3EC] px-3.5 py-2.5 text-xs font-semibold text-[#C73F00]">
+                        <span>ออเดอร์นี้กำลังรอโอนเงินจากลูกค้า</span>
+                        <span className="rounded-full bg-[#FF5500] px-2 py-0.5 text-[10px] font-bold text-white">
+                          รอโอนเงิน
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={updatingStatus || quickStatusBusy}
+                        onClick={() => {
+                          const nextTarget: OrderStatus =
+                            detail.uploads.length > 0 ? 'SUBMITTED' : 'PENDING_UPLOAD';
+                          void handleSafeStatusUpdate(
+                            nextTarget,
+                            nextTarget === 'SUBMITTED'
+                              ? 'ยืนยันรับโอนแล้ว · เปลี่ยนเป็น “ส่งรูปแล้ว”'
+                              : 'ยืนยันรับโอนแล้ว · เปลี่ยนเป็น “รอส่งรูปภาพ”',
+                          );
+                        }}
+                        className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[#1E7E52] px-4 text-sm font-bold text-white shadow-sm transition hover:bg-[#176441] active:scale-[0.98] disabled:opacity-50"
+                      >
+                        <Check className="h-4 w-4" />
+                        {detail.uploads.length > 0
+                          ? 'ยืนยันรับโอนแล้ว → ส่งรูปแล้ว'
+                          : 'ยืนยันรับโอนแล้ว → รอส่งรูป'}
+                      </button>
+                    </div>
+                  )}
+
                   {/* รอรูป -> คัดลอกลิงก์อัปโหลดของงานนี้ */}
                   {detail.order.status === 'PENDING_UPLOAD' && (
                     <button

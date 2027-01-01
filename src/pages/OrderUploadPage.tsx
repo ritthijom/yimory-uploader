@@ -187,7 +187,9 @@ export function OrderUploadPage() {
     return dups;
   }, [uploads]);
 
-  const readOnly = payload ? payload.order.status !== 'PENDING_UPLOAD' : true;
+  const readOnly = payload
+    ? payload.order.status !== 'PENDING_UPLOAD' && payload.order.status !== 'PENDING_PAYMENT'
+    : true;
   const isUnlimitedPairs = isUnlimitedPairProduct(payload?.product);
   const pairSummary = useMemo(
     () => calculateFrame4x6Summary(uploads.length, payload?.product),

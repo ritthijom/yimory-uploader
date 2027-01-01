@@ -16,6 +16,7 @@ export const ORDER_CHANNEL_OPTIONS: { value: OrderChannel; label: string }[] = [
 ];
 
 export type OrderStatus =
+  | 'PENDING_PAYMENT'
   | 'PENDING_UPLOAD'
   | 'SUBMITTED'
   | 'DRAFTING'
@@ -220,6 +221,12 @@ export const ORDER_STATUS_META: Record<
   OrderStatus,
   { label: string; shortLabel: string; badgeClass: string }
 > = {
+  PENDING_PAYMENT: {
+    label: 'รอโอนเงิน',
+    shortLabel: 'รอโอนเงิน',
+    badgeClass:
+      'bg-[#FF5500] text-white border-[#E04800] shadow-[0_2px_10px_rgba(255,85,0,0.36)]',
+  },
   PENDING_UPLOAD: {
     label: 'รอส่งรูปภาพ',
     shortLabel: 'รอรูป',
