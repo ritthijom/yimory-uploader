@@ -10,6 +10,7 @@ import {
   Link2,
   Loader2,
   MapPin,
+  Pencil,
   Send,
   Trash2,
   Truck,
@@ -105,6 +106,7 @@ interface AdminOrderDetailDrawerProps {
   onExportZip: (orderCode: string) => Promise<void>;
   onDeleted: (orderCode: string, mode: 'files_only' | 'full') => void;
   onEconomicsUpdated?: (orderCode: string, mergedFieldValues: Record<string, string>) => void;
+  onRequestEdit?: () => void;
 }
 
 export function AdminOrderDetailDrawer({
@@ -120,6 +122,7 @@ export function AdminOrderDetailDrawer({
   onExportZip,
   onDeleted,
   onEconomicsUpdated,
+  onRequestEdit,
 }: AdminOrderDetailDrawerProps) {
   const [activeCode, setActiveCode] = useState(orderCode);
   const [detail, setDetail] = useState<CustomerOrderPayload | null>(null);
@@ -583,14 +586,27 @@ export function AdminOrderDetailDrawer({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#78726D] transition hover:bg-[#F5F3F0] hover:text-[#302D2B]"
-            aria-label="ปิดรายละเอียดออเดอร์"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {onRequestEdit && (
+              <button
+                type="button"
+                onClick={onRequestEdit}
+                className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[#EAE8E5] bg-[#FAF9F7] px-3 text-xs font-semibold text-[#302D2B] transition hover:border-[#C65137]/50 hover:text-[#C65137]"
+                aria-label="แก้ไขออเดอร์"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                <span>แก้ไข</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#78726D] transition hover:bg-[#F5F3F0] hover:text-[#302D2B]"
+              aria-label="ปิดรายละเอียดออเดอร์"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Server-confirmed Success Toast */}

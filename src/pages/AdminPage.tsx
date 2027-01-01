@@ -14,6 +14,7 @@ import {
   LogOut,
   MoreHorizontal,
   Package,
+  Pencil,
   Plus,
   Receipt,
   RefreshCw,
@@ -27,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminBillSummaryView } from '../components/AdminBillSummaryView';
+import { AdminEditOrderModal } from '../components/AdminEditOrderModal';
 import { AdminInstallButton } from '../components/AdminInstallButton';
 import { AdminOrderDetailDrawer } from '../components/AdminOrderDetailDrawer';
 import {
@@ -358,14 +360,71 @@ export function AdminPage() {
   const [copiedRowCode, setCopiedRowCode] = useState<string | null>(null);
   const [cachedLinks, setCachedLinks] = useState<Record<string, string>>(() => loadCachedLinks());
 
-  // Export & Detail drawer state
+  // Export, Edit & Detail drawer state
   const [selectedOrderCode, setSelectedOrderCode] = useState<string | null>(null);
+  const [editingOrder, setEditingOrder] = useState<AdminOrderListItem | null>(null);
+  const [editToast, setEditToast] = useState<string | null>(null);
+  const [pressingOrderId, setPressingOrderId] = useState<string | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef<boolean>(false);
   const [exportingCode, setExportingCode] = useState<string | null>(null);
   const [exportProgress, setExportProgress] = useState<string>('');
   const [updatingStatusCode, setUpdatingStatusCode] = useState<string | null>(null);
 
   const bellRef = useRef<HTMLDivElement | null>(null);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const cancelRowLongPress = useCallback(() => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+    setPressingOrderId(null);
+  }, []);
+
+  const startRowLongPress = useCallback(
+    (order: AdminOrderListItem, e: React.PointerEvent) => {
+      if (e.button !== 0) return;
+      cancelRowLongPress();
+      longPressTriggeredRef.current = false;
+      longPressOriginRef.current = { x: e.clientX, y: e.clientY };
+      setPressingOrderId(order.id);
+      longPressTimerRef.current = window.setTimeout(() => {
+        longPressTimerRef.current = null;
+        longPressTriggeredRef.current = true;
+        setPressingOrderId(null);
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          try {
+            navigator.vibrate(25);
+          } catch {
+            // ignore unsupported vibrate
+          }
+        }
+        setEditingOrder(order);
+      }, 480);
+    },
+    [cancelRowLongPress],
+  );
+
+  const moveRowLongPress = useCallback(
+    (e: React.PointerEvent) => {
+      if (!longPressOriginRef.current || !longPressTimerRef.current) return;
+      const dx = e.clientX - longPressOriginRef.current.x;
+      const dy = e.clientY - longPressOriginRef.current.y;
+      if (Math.hypot(dx, dy) > 10) {
+        cancelRowLongPress();
+      }
+    },
+    [cancelRowLongPress],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+    };
+  }, []);
 
   // Close popovers on outside click / Escape
   useEffect(() => {
@@ -1414,6 +1473,23 @@ export function AdminPage() {
             </div>
           )}
 
+          {editToast && (
+            <div className="mx-4 mb-3 flex items-center justify-between gap-2 rounded-xl border border-[#C5E9D6] bg-[#E5F6ED] px-4 py-2.5 text-xs font-semibold text-[#146145] sm:mx-6">
+              <span className="inline-flex items-center gap-1.5">
+                <Check className="h-4 w-4 shrink-0" />
+                {editToast}
+              </span>
+              <button
+                type="button"
+                onClick={() => setEditToast(null)}
+                className="p-1 text-[#146145]"
+                aria-label="ปิดข้อความ"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
           {dashboardError && (
             <div className="mx-4 mb-3 flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800 sm:mx-6">
               <span>{dashboardError}</span>
@@ -1656,16 +1732,35 @@ export function AdminPage() {
                   const shortProduct = getShortProductName(order.products?.name);
                   const channelLabel = normalizeChannel(order.channel);
                   const isPendingPayment = order.status === 'PENDING_PAYMENT';
+                  const isPressing = pressingOrderId === order.id;
 
                   return (
                     <button
                       key={order.id}
                       type="button"
-                      onClick={() => setSelectedOrderCode(order.order_code)}
-                      className={`flex w-full items-center gap-3 px-4 text-left transition-colors ${
-                        isPendingPayment
-                          ? 'border-l-4 border-l-[#FF5500] bg-[#FFF7F2] hover:bg-[#FFEEE4] active:bg-[#FFE5D6]'
-                          : 'hover:bg-[#FAF9F7] active:bg-[#F3F1EE]'
+                      onPointerDown={(e) => startRowLongPress(order, e)}
+                      onPointerMove={moveRowLongPress}
+                      onPointerUp={cancelRowLongPress}
+                      onPointerCancel={cancelRowLongPress}
+                      onPointerLeave={cancelRowLongPress}
+                      onContextMenu={(e) => {
+                        if (longPressTriggeredRef.current || isPressing) {
+                          e.preventDefault();
+                        }
+                      }}
+                      onClick={() => {
+                        if (longPressTriggeredRef.current) {
+                          longPressTriggeredRef.current = false;
+                          return;
+                        }
+                        setSelectedOrderCode(order.order_code);
+                      }}
+                      className={`flex w-full select-none touch-pan-y items-center gap-3 px-4 text-left transition-all duration-150 ${
+                        isPressing
+                          ? 'scale-[0.985] bg-[#FDF6F4]'
+                          : isPendingPayment
+                            ? 'border-l-4 border-l-[#FF5500] bg-[#FFF7F2] hover:bg-[#FFEEE4] active:bg-[#FFE5D6]'
+                            : 'hover:bg-[#FAF9F7] active:bg-[#F3F1EE]'
                       } ${compactView ? 'min-h-[60px] py-3' : 'min-h-[82px] py-3.5'}`}
                     >
                       {/* Left: Symbolic Product Icon (48px, hidden in compact view & ultra-narrow <350px) */}
@@ -1729,9 +1824,14 @@ export function AdminPage() {
                 })}
               </div>
 
-              {/* Mobile Compact Mode Toggle at bottom of list */}
-              <div className="flex items-center justify-between border-t border-[#EAE8E5] bg-[#FAF9F7] px-4 py-3 text-xs text-[#78726D] lg:hidden">
-                <span>แสดง {filteredOrders.length} ออเดอร์</span>
+              {/* Mobile Compact Mode Toggle + Long-Press Tip at bottom of list */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EAE8E5] bg-[#FAF9F7] px-4 py-3 text-xs text-[#78726D] lg:hidden">
+                <div>
+                  <span>แสดง {filteredOrders.length} ออเดอร์</span>
+                  <span className="ml-1.5 text-[11px] text-[#9A938D]">
+                    · กดค้างที่รายการเพื่อแก้สินค้า
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={toggleCompactView}
@@ -1924,6 +2024,17 @@ export function AdminPage() {
                                       >
                                         <Eye className="h-3.5 w-3.5 text-[#78726D]" />
                                         เปิดรายละเอียด
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setDesktopRowMenuId(null);
+                                          setEditingOrder(order);
+                                        }}
+                                        className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-2.5 text-xs font-semibold text-[#C65137] hover:bg-[#FDF6F4]"
+                                      >
+                                        <Pencil className="h-3.5 w-3.5" />
+                                        แก้ไขออเดอร์ / เปลี่ยนสินค้า
                                       </button>
                                       <button
                                         type="button"
@@ -2161,6 +2272,14 @@ export function AdminPage() {
           }
           onStatusChange={handleStatusChange}
           onExportZip={handleExportZip}
+          onRequestEdit={
+            selectedOrderItem
+              ? () => {
+                  setEditingOrder(selectedOrderItem);
+                  setSelectedOrderCode(null);
+                }
+              : undefined
+          }
           onEconomicsUpdated={(updatedCode, mergedFv) => {
             setOrders((prev) =>
               prev.map((o) =>
@@ -2184,6 +2303,21 @@ export function AdminPage() {
                 ),
               );
             }
+          }}
+        />
+      )}
+
+      {/* Edit Order Modal (Long-press on Mobile or Edit button) */}
+      {editingOrder && session?.access_token && (
+        <AdminEditOrderModal
+          jwt={session.access_token}
+          order={editingOrder}
+          products={products}
+          onClose={() => setEditingOrder(null)}
+          onSaved={async (updatedCode) => {
+            await loadDashboardData();
+            setEditToast(`บันทึกการแก้ไขออเดอร์ ${updatedCode} แล้ว (ลิงก์เดิมใช้ต่อได้ทันที)`);
+            window.setTimeout(() => setEditToast(null), 4500);
           }}
         />
       )}

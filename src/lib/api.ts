@@ -352,10 +352,24 @@ export function patchAdminOrder(
   orderCode: string,
   payload: {
     status?: OrderStatus;
+    product_id?: string;
+    initial_frame_count?: number;
+    channel?: OrderChannel;
     customer_name?: string | null;
     external_ref?: string | null;
     customer_note?: string | null;
     field_values?: Record<string, string>;
+    bundle_item_updates?: Array<{
+      order_code: string;
+      product_id?: string;
+      item_label?: string | null;
+      initial_frame_count?: number;
+    }>;
+    add_bundle_items?: Array<{
+      product_id: string;
+      item_label?: string | null;
+      initial_frame_count?: number;
+    }>;
   },
 ): Promise<{ order: Order }> {
   return requestJson(`/api/admin/orders/${encodeURIComponent(orderCode)}`, {

@@ -4,6 +4,11 @@ import {
   getBundleItemIndex,
   parseBundleChildren,
 } from '../../../_lib/bundle';
+import {
+  ensureDynamicSlotsUpTo,
+  FRAME_4X6_LAYOUT_TYPE,
+  FRAME_4X6_SLUG,
+} from '../../../_lib/ensureFrame4x6';
 import type { Env } from '../../../_lib/env';
 import { errorResponse, jsonResponse, parseJsonBody } from '../../../_lib/http';
 import {
@@ -166,12 +171,134 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   });
 };
 
+const VALID_CHANNELS = new Set([
+  'FB',
+  'LINE',
+  'SP',
+  'TM',
+  'DIRECT',
+  'FACEBOOK',
+  'SHOPEE',
+  'IG',
+  'TIKTOK',
+]);
+
+interface ProductVariantDef {
+  key: string;
+  default?: string;
+  options?: Array<{ value: string }>;
+}
+
+function preserveSystemFields(fv: Record<string, string>): Record<string, string> {
+  const kept: Record<string, string> = {};
+  for (const [k, v] of Object.entries(fv)) {
+    if (
+      k.startsWith('_bundle_') ||
+      k.startsWith('_econ_') ||
+      k === 'status_override' ||
+      k === 'shipping_name' ||
+      k === 'shipping_phone' ||
+      k === 'shipping_address' ||
+      k === 'shipping_carrier' ||
+      k === 'tracking_number' ||
+      k === 'customer_note'
+    ) {
+      kept[k] = v;
+    }
+  }
+  return kept;
+}
+
+async function buildProductDefaultsForEdit(
+  supabase: ReturnType<typeof import('../../../_lib/supabase').createAdminSupabase>,
+  productId: string,
+  initialFrameCount?: number,
+) {
+  const [productRes, fieldsRes] = await Promise.all([
+    supabase
+      .from('products')
+      .select('id, slug, layout_type, variants')
+      .eq('id', productId)
+      .maybeSingle(),
+    supabase
+      .from('product_fields')
+      .select('field_key, default_value')
+      .eq('product_id', productId),
+  ]);
+
+  if (productRes.error || !productRes.data) {
+    return null;
+  }
+
+  const prod = productRes.data;
+  const defaultVariant: Record<string, string> = {};
+  const variantDefs = (prod.variants ?? []) as ProductVariantDef[];
+  for (const v of variantDefs) {
+    if (v.default) {
+      defaultVariant[v.key] = v.default;
+    } else if (v.options && v.options.length > 0) {
+      defaultVariant[v.key] = v.options[0].value;
+    }
+  }
+
+  const defaultFieldValues: Record<string, string> = {};
+  for (const f of fieldsRes.data ?? []) {
+    if (f.default_value) {
+      defaultFieldValues[f.field_key] = f.default_value;
+    }
+  }
+
+  const isUnlimited4x6 =
+    prod.layout_type === FRAME_4X6_LAYOUT_TYPE || prod.slug === FRAME_4X6_SLUG;
+  if (isUnlimited4x6 && typeof initialFrameCount === 'number' && Number.isFinite(initialFrameCount)) {
+    const cleanFrames = Math.min(500, Math.max(2, Math.ceil(initialFrameCount / 2) * 2));
+    defaultFieldValues.initial_frame_count = String(cleanFrames);
+    await ensureDynamicSlotsUpTo(supabase, prod.id, cleanFrames);
+  }
+
+  return { prod, defaultVariant, defaultFieldValues };
+}
+
+async function clearUploadsForProductChange(
+  supabase: ReturnType<typeof import('../../../_lib/supabase').createAdminSupabase>,
+  env: Env,
+  orderId: string,
+) {
+  const { data: uploads } = await supabase
+    .from('order_uploads')
+    .select('original_key, thumb_key')
+    .eq('order_id', orderId);
+  const keys: string[] = [];
+  for (const u of uploads ?? []) {
+    if (u.original_key) keys.push(u.original_key);
+    if (u.thumb_key) keys.push(u.thumb_key);
+  }
+  if (keys.length > 0) {
+    await Promise.allSettled(keys.map((k) => deleteR2Object(env, k)));
+    await supabase.from('order_uploads').delete().eq('order_id', orderId);
+  }
+}
+
 interface PatchAdminOrderBody {
   status?: string;
+  product_id?: string;
+  initial_frame_count?: number;
+  channel?: string;
   customer_name?: string | null;
   external_ref?: string | null;
   customer_note?: string | null;
   field_values?: Record<string, string>;
+  bundle_item_updates?: Array<{
+    order_code: string;
+    product_id?: string;
+    item_label?: string | null;
+    initial_frame_count?: number;
+  }>;
+  add_bundle_items?: Array<{
+    product_id: string;
+    item_label?: string | null;
+    initial_frame_count?: number;
+  }>;
 }
 
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
@@ -184,27 +311,67 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     return errorResponse('รูปแบบข้อมูลไม่ถูกต้อง', 400, 'INVALID_JSON');
   }
 
+  const { data: currentOrder, error: findErr } = await auth.supabase
+    .from('orders')
+    .select('*')
+    .eq('order_code', orderCode)
+    .maybeSingle();
+
+  if (findErr) {
+    return errorResponse('ไม่สามารถค้นหาออเดอร์ได้', 500, 'DB_ERROR');
+  }
+  if (!currentOrder) {
+    return errorResponse('ไม่พบคำสั่งซื้อนี้', 404, 'ORDER_NOT_FOUND');
+  }
+
   const updates: Record<string, unknown> = {
     updated_at: new Date().toISOString(),
   };
 
-  const needsCurrentOrder =
-    body.status !== undefined || (body.field_values && typeof body.field_values === 'object');
-  const currentOrderRes = needsCurrentOrder
-    ? await auth.supabase
-        .from('orders')
-        .select('status, field_values')
-        .eq('order_code', orderCode)
-        .maybeSingle()
-    : null;
-
-  const existingFieldValues: Record<string, string> = {
-    ...((currentOrderRes?.data?.field_values as Record<string, string> | null) ?? {}),
+  let existingFieldValues: Record<string, string> = {
+    ...((currentOrder.field_values as Record<string, string> | null) ?? {}),
   };
 
+  // 1. Handle product switch on the target order (e.g. admin picked wrong product when creating)
+  if (body.product_id && body.product_id !== currentOrder.product_id) {
+    const defaults = await buildProductDefaultsForEdit(
+      auth.supabase,
+      body.product_id,
+      body.initial_frame_count,
+    );
+    if (!defaults) {
+      return errorResponse('ไม่พบสินค้าที่ต้องการเปลี่ยน', 404, 'PRODUCT_NOT_FOUND');
+    }
+    await clearUploadsForProductChange(auth.supabase, env, currentOrder.id);
+    updates.product_id = defaults.prod.id;
+    updates.selected_variant = defaults.defaultVariant;
+    existingFieldValues = {
+      ...defaults.defaultFieldValues,
+      ...preserveSystemFields(existingFieldValues),
+    };
+    updates.field_values = existingFieldValues;
+  } else if (
+    typeof body.initial_frame_count === 'number' &&
+    Number.isFinite(body.initial_frame_count)
+  ) {
+    const cleanFrames = Math.min(500, Math.max(2, Math.ceil(body.initial_frame_count / 2) * 2));
+    existingFieldValues.initial_frame_count = String(cleanFrames);
+    updates.field_values = existingFieldValues;
+    await ensureDynamicSlotsUpTo(auth.supabase, currentOrder.product_id, cleanFrames);
+  }
+
+  // 2. Merge explicit field_values patch (e.g. economics, tracking, _bundle_label)
   if (body.field_values && typeof body.field_values === 'object') {
     Object.assign(existingFieldValues, body.field_values);
     updates.field_values = existingFieldValues;
+  }
+
+  if (body.channel !== undefined) {
+    const cleanChannel = String(body.channel).trim().toUpperCase();
+    if (!VALID_CHANNELS.has(cleanChannel)) {
+      return errorResponse('ช่องทางสั่งซื้อไม่ถูกต้อง', 400, 'INVALID_CHANNEL');
+    }
+    updates.channel = cleanChannel;
   }
 
   if (body.status !== undefined) {
@@ -213,11 +380,11 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     }
 
     if (body.status === PENDING_PAYMENT_STATUS) {
-      // Clear any previous override before attempting native status write
       const cleanFields = { ...existingFieldValues };
       delete cleanFields.status_override;
       updates.status = PENDING_PAYMENT_STATUS;
       if (existingFieldValues.status_override) {
+        existingFieldValues = cleanFields;
         updates.field_values = cleanFields;
       }
     } else {
@@ -228,6 +395,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
       if (existingFieldValues.status_override) {
         const cleanFields = { ...existingFieldValues };
         delete cleanFields.status_override;
+        existingFieldValues = cleanFields;
         updates.field_values = cleanFields;
       }
     }
@@ -236,6 +404,114 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (body.customer_name !== undefined) updates.customer_name = body.customer_name;
   if (body.external_ref !== undefined) updates.external_ref = body.external_ref;
   if (body.customer_note !== undefined) updates.customer_note = body.customer_note;
+
+  // 3. Optionally add new bundle child items using the SAME customer link & token!
+  if (Array.isArray(body.add_bundle_items) && body.add_bundle_items.length > 0) {
+    const existingChildren = parseBundleChildren(existingFieldValues);
+    const currentTotal = existingChildren.length > 0 ? existingChildren.length + 1 : 1;
+    const newTotal = currentTotal + body.add_bundle_items.length;
+    const addedCodes: string[] = [];
+
+    for (let i = 0; i < body.add_bundle_items.length; i++) {
+      const rawAdd = body.add_bundle_items[i];
+      if (!rawAdd?.product_id) continue;
+      const defaults = await buildProductDefaultsForEdit(
+        auth.supabase,
+        rawAdd.product_id,
+        rawAdd.initial_frame_count,
+      );
+      if (!defaults) continue;
+
+      const itemIdx = currentTotal + addedCodes.length + 1;
+      let childCode = `${currentOrder.order_code}-${itemIdx}`;
+      // Ensure unique child order_code if a previous child existed with that suffix
+      let suffix = itemIdx;
+      while (existingChildren.includes(childCode) || addedCodes.includes(childCode)) {
+        suffix += 1;
+        childCode = `${currentOrder.order_code}-${suffix}`;
+      }
+
+      const childFv: Record<string, string> = {
+        ...defaults.defaultFieldValues,
+        _bundle_id: currentOrder.order_code,
+        _bundle_role: 'child',
+        _bundle_index: String(itemIdx),
+        _bundle_total: String(newTotal),
+      };
+      if (rawAdd.item_label?.trim()) childFv._bundle_label = rawAdd.item_label.trim();
+      if (existingFieldValues.shipping_name) childFv.shipping_name = existingFieldValues.shipping_name;
+      if (existingFieldValues.shipping_phone) childFv.shipping_phone = existingFieldValues.shipping_phone;
+      if (existingFieldValues.shipping_address) childFv.shipping_address = existingFieldValues.shipping_address;
+      if (existingFieldValues.shipping_carrier) childFv.shipping_carrier = existingFieldValues.shipping_carrier;
+      if (existingFieldValues.tracking_number) childFv.tracking_number = existingFieldValues.tracking_number;
+
+      const effectiveStatus = resolveEffectiveOrderStatus(currentOrder);
+      const childPayload = {
+        order_code: childCode,
+        access_token_hash: currentOrder.access_token_hash,
+        upload_link_path: currentOrder.upload_link_path,
+        channel: (updates.channel as string | undefined) ?? currentOrder.channel,
+        external_ref:
+          body.external_ref !== undefined ? body.external_ref : currentOrder.external_ref,
+        customer_name:
+          body.customer_name !== undefined ? body.customer_name : currentOrder.customer_name,
+        product_id: defaults.prod.id,
+        selected_variant: defaults.defaultVariant,
+        field_values: childFv,
+        customer_note:
+          body.customer_note !== undefined ? body.customer_note : currentOrder.customer_note,
+        status: effectiveStatus,
+      };
+
+      const ins = await auth.supabase.from('orders').insert(childPayload).select('order_code').single();
+      if (ins.error?.code === '23514' && effectiveStatus === PENDING_PAYMENT_STATUS) {
+        const retryIns = await auth.supabase
+          .from('orders')
+          .insert({
+            ...childPayload,
+            status: 'PENDING_UPLOAD',
+            field_values: { ...childFv, status_override: PENDING_PAYMENT_STATUS },
+          })
+          .select('order_code')
+          .single();
+        if (retryIns.data?.order_code) addedCodes.push(retryIns.data.order_code);
+      } else if (ins.data?.order_code) {
+        addedCodes.push(ins.data.order_code);
+      }
+    }
+
+    if (addedCodes.length > 0) {
+      const allChildCodes = [...existingChildren, ...addedCodes];
+      const finalTotal = allChildCodes.length + 1;
+      existingFieldValues._bundle_id = currentOrder.order_code;
+      existingFieldValues._bundle_role = 'primary';
+      existingFieldValues._bundle_index = '1';
+      existingFieldValues._bundle_total = String(finalTotal);
+      existingFieldValues._bundle_children = JSON.stringify(allChildCodes);
+      updates.field_values = existingFieldValues;
+
+      // Update _bundle_total on previously existing children
+      if (existingChildren.length > 0) {
+        const { data: oldChildren } = await auth.supabase
+          .from('orders')
+          .select('id, field_values')
+          .in('order_code', existingChildren);
+        await Promise.allSettled(
+          (oldChildren ?? []).map((oc) =>
+            auth.supabase
+              .from('orders')
+              .update({
+                field_values: {
+                  ...((oc.field_values as Record<string, string> | null) ?? {}),
+                  _bundle_total: String(finalTotal),
+                },
+              })
+              .eq('id', oc.id),
+          ),
+        );
+      }
+    }
+  }
 
   let { data: updated, error } = await auth.supabase
     .from('orders')
@@ -265,17 +541,84 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
 
   if (error) {
-    return errorResponse('ไม่สามารถอัปเดตสถานะออเดอร์ได้', 500, 'DB_ERROR');
+    return errorResponse('ไม่สามารถอัปเดตออเดอร์ได้', 500, 'DB_ERROR');
   }
 
   if (!updated) {
     return errorResponse('ไม่พบคำสั่งซื้อนี้', 404, 'ORDER_NOT_FOUND');
   }
 
-  // Sync status & shared shipping/tracking fields across sibling bundle orders
+  // 4. Handle per-item edits on sibling items (product_id / item_label / initial_frame_count)
+  if (Array.isArray(body.bundle_item_updates) && body.bundle_item_updates.length > 0) {
+    for (const itemEdit of body.bundle_item_updates) {
+      if (!itemEdit?.order_code || itemEdit.order_code === orderCode) continue;
+      const { data: sib } = await auth.supabase
+        .from('orders')
+        .select('*')
+        .eq('order_code', itemEdit.order_code)
+        .maybeSingle();
+      if (!sib) continue;
+
+      let sibFv: Record<string, string> = {
+        ...((sib.field_values as Record<string, string> | null) ?? {}),
+      };
+      const sibUpdates: Record<string, unknown> = {
+        updated_at: new Date().toISOString(),
+      };
+
+      if (itemEdit.product_id && itemEdit.product_id !== sib.product_id) {
+        const defaults = await buildProductDefaultsForEdit(
+          auth.supabase,
+          itemEdit.product_id,
+          itemEdit.initial_frame_count,
+        );
+        if (defaults) {
+          await clearUploadsForProductChange(auth.supabase, env, sib.id);
+          sibUpdates.product_id = defaults.prod.id;
+          sibUpdates.selected_variant = defaults.defaultVariant;
+          sibFv = {
+            ...defaults.defaultFieldValues,
+            ...preserveSystemFields(sibFv),
+          };
+        }
+      } else if (
+        typeof itemEdit.initial_frame_count === 'number' &&
+        Number.isFinite(itemEdit.initial_frame_count)
+      ) {
+        const cleanFrames = Math.min(
+          500,
+          Math.max(2, Math.ceil(itemEdit.initial_frame_count / 2) * 2),
+        );
+        sibFv.initial_frame_count = String(cleanFrames);
+        await ensureDynamicSlotsUpTo(auth.supabase, sib.product_id, cleanFrames);
+      }
+
+      if (itemEdit.item_label !== undefined) {
+        if (itemEdit.item_label?.trim()) {
+          sibFv._bundle_label = itemEdit.item_label.trim();
+        } else {
+          delete sibFv._bundle_label;
+        }
+      }
+
+      sibUpdates.field_values = sibFv;
+      await auth.supabase.from('orders').update(sibUpdates).eq('id', sib.id);
+    }
+  }
+
+  // 5. Sync status & shared metadata/shipping/tracking fields across sibling bundle orders
   const updatedFv = (updated.field_values as Record<string, string> | null) ?? null;
   const bundleId = getBundleId({ order_code: updated.order_code, field_values: updatedFv });
-  if (bundleId && (body.status !== undefined || body.field_values?.tracking_number || body.field_values?.shipping_carrier)) {
+  const hasSharedSync =
+    body.status !== undefined ||
+    body.channel !== undefined ||
+    body.customer_name !== undefined ||
+    body.external_ref !== undefined ||
+    body.customer_note !== undefined ||
+    Boolean(body.field_values?.tracking_number) ||
+    Boolean(body.field_values?.shipping_carrier);
+
+  if (bundleId && hasSharedSync) {
     const primaryRes =
       bundleId === updated.order_code
         ? { data: updated }
@@ -309,6 +652,10 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
             updated_at: new Date().toISOString(),
             field_values: sibFv,
           };
+          if (updates.channel !== undefined) sibUpdates.channel = updates.channel;
+          if (body.customer_name !== undefined) sibUpdates.customer_name = body.customer_name;
+          if (body.external_ref !== undefined) sibUpdates.external_ref = body.external_ref;
+          if (body.customer_note !== undefined) sibUpdates.customer_note = body.customer_note;
           if (body.status !== undefined) {
             if (body.status === PENDING_PAYMENT_STATUS) {
               delete sibFv.status_override;
