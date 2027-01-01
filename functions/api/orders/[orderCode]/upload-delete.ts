@@ -1,4 +1,4 @@
-import { authenticateOrderRequest } from '../../../_lib/auth';
+import { authenticateOrderOrAdminRequest } from '../../../_lib/auth';
 import type { Env } from '../../../_lib/env';
 import { errorResponse, jsonResponse, parseJsonBody } from '../../../_lib/http';
 import { deleteR2Object } from '../../../_lib/r2';
@@ -9,11 +9,11 @@ interface DeleteBody {
 
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const orderCode = String(params.orderCode ?? '').trim();
-  const auth = await authenticateOrderRequest(request, env, orderCode);
+  const auth = await authenticateOrderOrAdminRequest(request, env, orderCode);
   if (!auth.ok) return auth.response;
 
-  const { order, supabase } = auth;
-  if (order.status !== 'PENDING_UPLOAD') {
+  const { order, supabase, isAdmin } = auth;
+  if (!isAdmin && order.status !== 'PENDING_UPLOAD' && order.status !== 'PENDING_PAYMENT') {
     return errorResponse('ออเดอร์นี้ถูกส่งแล้ว ไม่สามารถลบรูปได้', 409, 'ORDER_LOCKED');
   }
 

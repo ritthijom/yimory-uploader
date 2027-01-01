@@ -157,3 +157,57 @@ export async function authenticateAdminRequest(
 
   return { ok: true, admin: adminRow as AdminUserRecord, supabase };
 }
+
+/**
+ * Authenticates either a logged-in Admin (via Authorization: Bearer <JWT>)
+ * OR the order's customer link token (via x-order-token).
+ * Allows admins to upload/replace/delete customer photos directly from Admin Drawer.
+ */
+export async function authenticateOrderOrAdminRequest(
+  request: Request,
+  env: Env,
+  orderCode: string,
+): Promise<
+  | { ok: true; isAdmin: boolean; order: OrderRecord; supabase: SupabaseClient }
+  | { ok: false; response: Response }
+> {
+  const authHeader = request.headers.get('authorization') ?? '';
+  if (/^Bearer\s+.+/i.test(authHeader)) {
+    const adminAuth = await authenticateAdminRequest(request, env);
+    if (!adminAuth.ok) return adminAuth;
+
+    const { data: order, error } = await adminAuth.supabase
+      .from('orders')
+      .select('*')
+      .eq('order_code', orderCode)
+      .maybeSingle();
+
+    if (error) {
+      return {
+        ok: false,
+        response: errorResponse('ไม่สามารถตรวจสอบข้อมูลออเดอร์ได้', 500, 'DB_ERROR'),
+      };
+    }
+    if (!order) {
+      return {
+        ok: false,
+        response: errorResponse('ไม่พบคำสั่งซื้อนี้', 404, 'ORDER_NOT_FOUND'),
+      };
+    }
+    return {
+      ok: true,
+      isAdmin: true,
+      order: order as OrderRecord,
+      supabase: adminAuth.supabase,
+    };
+  }
+
+  const custAuth = await authenticateOrderRequest(request, env, orderCode);
+  if (!custAuth.ok) return custAuth;
+  return {
+    ok: true,
+    isAdmin: false,
+    order: custAuth.order,
+    supabase: custAuth.supabase,
+  };
+}

@@ -2300,6 +2300,13 @@ export function AdminPage() {
               ),
             );
           }}
+          onUploadsChanged={(updatedCode, nextCount) => {
+            setOrders((prev) =>
+              prev.map((o) =>
+                o.order_code === updatedCode ? { ...o, upload_count: nextCount } : o,
+              ),
+            );
+          }}
           onDeleted={(deletedCode, mode) => {
             if (mode === 'full') {
               const target = orders.find((o) => o.order_code === deletedCode);

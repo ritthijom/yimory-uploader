@@ -370,6 +370,7 @@ export function patchAdminOrder(
     customer_name?: string | null;
     external_ref?: string | null;
     customer_note?: string | null;
+    selected_variant?: Record<string, string>;
     field_values?: Record<string, string>;
     bundle_item_updates?: Array<{
       order_code: string;
@@ -389,6 +390,66 @@ export function patchAdminOrder(
     headers: adminHeaders(jwt, true),
     body: JSON.stringify(payload),
   });
+}
+
+export function adminRequestSlotUploadUrls(
+  jwt: string,
+  orderCode: string,
+  payload: {
+    slotId: string;
+    mimeType: string;
+    fileSizeBytes: number;
+    thumbMimeType: string;
+    thumbSizeBytes: number;
+  },
+): Promise<{
+  slotId: string;
+  originalKey: string;
+  thumbKey: string;
+  originalUploadUrl: string;
+  thumbUploadUrl: string;
+  expiresInSeconds: number;
+}> {
+  return requestJson(`/api/orders/${encodeURIComponent(orderCode)}/upload-url`, {
+    method: 'POST',
+    headers: adminHeaders(jwt, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminConfirmSlotUpload(
+  jwt: string,
+  orderCode: string,
+  payload: {
+    slotId: string;
+    originalKey: string;
+    thumbKey: string;
+    originalFilename: string;
+    fileHash: string;
+    mimeType: string;
+    width: number | null;
+    height: number | null;
+  },
+): Promise<{ upload: OrderUpload }> {
+  return requestJson(`/api/orders/${encodeURIComponent(orderCode)}/upload-confirm`, {
+    method: 'POST',
+    headers: adminHeaders(jwt, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminDeleteSlotUpload(
+  jwt: string,
+  orderCode: string,
+  slotId: string,
+): Promise<{ deleted: boolean; slotId: string }> {
+  return requestJson(
+    `/api/orders/${encodeURIComponent(orderCode)}/upload-delete?slotId=${encodeURIComponent(slotId)}`,
+    {
+      method: 'DELETE',
+      headers: adminHeaders(jwt),
+    },
+  );
 }
 
 export function deleteAdminOrder(

@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  ImagePlus,
   Link2,
   Loader2,
   MapPin,
@@ -19,6 +20,9 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  adminConfirmSlotUpload,
+  adminDeleteSlotUpload,
+  adminRequestSlotUploadUrls,
   confirmAdminProofUpload,
   deleteAdminOrder,
   fetchAdminOrderDetail,
@@ -38,6 +42,7 @@ import {
 import {
   createWatermarkedProofBlob,
   LOW_RES_THRESHOLD_PX,
+  processImageForUpload,
   uploadBlobToPresignedUrl,
 } from '../lib/imageUtils';
 import { calculateFrame4x6Summary, isUnlimitedPairProduct } from '../lib/pairPricing';
@@ -55,6 +60,8 @@ import {
   ORDER_STATUS_META,
   type CustomerOrderPayload,
   type OrderStatus,
+  type OrderUpload,
+  type ProductSlot,
 } from '../types/domain';
 import { getShortProductName, ProductSymbolIcon } from './ProductSymbolIcon';
 import { SlotGrid } from './SlotGrid';
@@ -106,6 +113,7 @@ interface AdminOrderDetailDrawerProps {
   onExportZip: (orderCode: string) => Promise<void>;
   onDeleted: (orderCode: string, mode: 'files_only' | 'full') => void;
   onEconomicsUpdated?: (orderCode: string, mergedFieldValues: Record<string, string>) => void;
+  onUploadsChanged?: (orderCode: string, nextUploadCount: number) => void;
   onRequestEdit?: () => void;
 }
 
@@ -122,6 +130,7 @@ export function AdminOrderDetailDrawer({
   onExportZip,
   onDeleted,
   onEconomicsUpdated,
+  onUploadsChanged,
   onRequestEdit,
 }: AdminOrderDetailDrawerProps) {
   const [activeCode, setActiveCode] = useState(orderCode);
@@ -169,6 +178,28 @@ export function AdminOrderDetailDrawer({
   const [econPaymentMethod, setEconPaymentMethod] = useState<OrderPaymentMethod>('TRANSFER');
   const [savingEcon, setSavingEcon] = useState(false);
 
+  // Admin-for-customer: Inline Shipping Editor
+  const [editingShipping, setEditingShipping] = useState(false);
+  const [shipNameDraft, setShipNameDraft] = useState('');
+  const [shipPhoneDraft, setShipPhoneDraft] = useState('');
+  const [shipAddressDraft, setShipAddressDraft] = useState('');
+  const [savingShipping, setSavingShipping] = useState(false);
+
+  // Admin-for-customer: Inline Variants & Custom Fields Editor
+  const [editingCustomerData, setEditingCustomerData] = useState(false);
+  const [variantDraft, setVariantDraft] = useState<Record<string, string>>({});
+  const [fieldsDraft, setFieldsDraft] = useState<Record<string, string>>({});
+  const [noteDraft, setNoteDraft] = useState('');
+  const [savingCustomerData, setSavingCustomerData] = useState(false);
+
+  // Admin-for-customer: Direct Photo Upload / Replace / Delete
+  const adminMultiPhotoRef = useRef<HTMLInputElement | null>(null);
+  const adminSlotPhotoRef = useRef<HTMLInputElement | null>(null);
+  const [targetUploadSlot, setTargetUploadSlot] = useState<ProductSlot | null>(null);
+  const [adminUploadProgress, setAdminUploadProgress] = useState<string | null>(null);
+  const [adminUploadError, setAdminUploadError] = useState<string | null>(null);
+  const [deletingSlotId, setDeletingSlotId] = useState<string | null>(null);
+
   // Lock background scroll without losing scroll position when closing
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -202,6 +233,9 @@ export function AdminOrderDetailDrawer({
       setShippingExpanded(false);
     }
     setTrackingError(null);
+    setEditingShipping(false);
+    setEditingCustomerData(false);
+    setAdminUploadError(null);
 
     fetchAdminOrderDetail(jwt, activeCode)
       .then((data) => {
@@ -343,6 +377,9 @@ export function AdminOrderDetailDrawer({
     if (!cleanTracking || savingTracking) return;
     setSavingTracking(true);
     setTrackingError(null);
+    setEditingShipping(false);
+    setEditingCustomerData(false);
+    setAdminUploadError(null);
     try {
       const { order } = await patchAdminOrder(jwt, orderCode, {
         status: 'SHIPPED',
@@ -538,6 +575,248 @@ export function AdminOrderDetailDrawer({
       setError(err instanceof Error ? err.message : 'บันทึกยอดขายไม่สำเร็จ');
     } finally {
       setSavingEcon(false);
+    }
+  };
+
+  // --- Admin-for-customer: Shipping editor ---
+  const openShippingEditor = () => {
+    const fv = detail?.order.field_values ?? {};
+    setShipNameDraft(fv.shipping_name ?? '');
+    setShipPhoneDraft(fv.shipping_phone ?? '');
+    setShipAddressDraft(fv.shipping_address ?? '');
+    setShippingExpanded(true);
+    setEditingShipping(true);
+  };
+
+  const handleSaveCustomerShipping = async () => {
+    if (savingShipping) return;
+    setSavingShipping(true);
+    setError(null);
+    try {
+      const shipPatch = {
+        shipping_name: shipNameDraft.trim(),
+        shipping_phone: shipPhoneDraft.trim(),
+        shipping_address: shipAddressDraft.trim(),
+      };
+      const { order } = await patchAdminOrder(jwt, orderCode, {
+        field_values: shipPatch,
+      });
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              order: {
+                ...prev.order,
+                field_values: { ...(prev.order.field_values ?? {}), ...shipPatch },
+              },
+            }
+          : prev,
+      );
+      onEconomicsUpdated?.(orderCode, order.field_values ?? shipPatch);
+      setEditingShipping(false);
+      showSuccessToast('บันทึกชื่อและที่อยู่จัดส่งให้ลูกค้าเรียบร้อยแล้ว');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'บันทึกที่อยู่จัดส่งไม่สำเร็จ');
+    } finally {
+      setSavingShipping(false);
+    }
+  };
+
+  // --- Admin-for-customer: Variants & Custom Fields editor ---
+  const openCustomerDataEditor = () => {
+    if (!detail) return;
+    setVariantDraft({ ...(detail.order.selected_variant ?? {}) });
+    setFieldsDraft({ ...(detail.order.field_values ?? {}) });
+    setNoteDraft(detail.order.customer_note ?? '');
+    setEditingCustomerData(true);
+  };
+
+  const handleSaveCustomerData = async () => {
+    if (!detail || savingCustomerData) return;
+    setSavingCustomerData(true);
+    setError(null);
+    try {
+      const fieldsPatch: Record<string, string> = {};
+      for (const f of detail.fields) {
+        fieldsPatch[f.field_key] = (fieldsDraft[f.field_key] ?? '').trim();
+      }
+      if ('frame_caption' in fieldsDraft) {
+        fieldsPatch.frame_caption = (fieldsDraft.frame_caption ?? '').trim();
+      }
+      if (fieldsDraft.frame_orientation) {
+        fieldsPatch.frame_orientation = fieldsDraft.frame_orientation;
+      }
+
+      const { order } = await patchAdminOrder(jwt, activeCode, {
+        selected_variant: variantDraft,
+        field_values: fieldsPatch,
+        customer_note: noteDraft.trim() || null,
+      });
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              order: {
+                ...prev.order,
+                selected_variant: order.selected_variant ?? variantDraft,
+                field_values: { ...(prev.order.field_values ?? {}), ...fieldsPatch },
+                customer_note: noteDraft.trim() || null,
+              },
+            }
+          : prev,
+      );
+      setEditingCustomerData(false);
+      showSuccessToast('บันทึกตัวเลือกและข้อความให้ลูกค้าเรียบร้อยแล้ว');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'บันทึกข้อมูลลูกค้าไม่สำเร็จ');
+    } finally {
+      setSavingCustomerData(false);
+    }
+  };
+
+  // --- Admin-for-customer: Upload / Replace / Delete slot photos ---
+  const uploadSingleFileToSlot = async (
+    file: File,
+    slot: ProductSlot,
+    targetCode: string,
+  ): Promise<OrderUpload> => {
+    const processed = await processImageForUpload(file);
+    const presigned = await adminRequestSlotUploadUrls(jwt, targetCode, {
+      slotId: slot.id,
+      mimeType: processed.originalMimeType,
+      fileSizeBytes: processed.originalBlob.size,
+      thumbMimeType: processed.thumbMimeType,
+      thumbSizeBytes: processed.thumbBlob.size,
+    });
+    await Promise.all([
+      uploadBlobToPresignedUrl(
+        presigned.originalUploadUrl,
+        processed.originalBlob,
+        processed.originalMimeType,
+      ),
+      uploadBlobToPresignedUrl(
+        presigned.thumbUploadUrl,
+        processed.thumbBlob,
+        processed.thumbMimeType,
+      ),
+    ]);
+    const { upload } = await adminConfirmSlotUpload(jwt, targetCode, {
+      slotId: slot.id,
+      originalKey: presigned.originalKey,
+      thumbKey: presigned.thumbKey,
+      originalFilename: processed.originalFilename,
+      fileHash: processed.fileHash,
+      mimeType: processed.originalMimeType,
+      width: processed.width,
+      height: processed.height,
+    });
+    return upload;
+  };
+
+  const applyUpdatedUploadsToState = (nextUploads: OrderUpload[]) => {
+    setDetail((prev) => {
+      if (!prev) return prev;
+      const nextSiblings = prev.bundle_siblings?.map((s) =>
+        s.order_code === activeCode ? { ...s, upload_count: nextUploads.length } : s,
+      );
+      const totalAll = nextSiblings
+        ? nextSiblings.reduce((sum, s) => sum + s.upload_count, 0)
+        : nextUploads.length;
+      onUploadsChanged?.(orderCode, totalAll);
+      return {
+        ...prev,
+        uploads: nextUploads,
+        ...(nextSiblings ? { bundle_siblings: nextSiblings } : {}),
+      };
+    });
+  };
+
+  const handleAdminSelectSlotForUpload = (slot: ProductSlot) => {
+    if (adminUploadProgress) return;
+    setTargetUploadSlot(slot);
+    setAdminUploadError(null);
+    window.setTimeout(() => adminSlotPhotoRef.current?.click(), 10);
+  };
+
+  const handleAdminSingleSlotFile = async (file: File | undefined) => {
+    if (!file || !targetUploadSlot || !detail) return;
+    setAdminUploadError(null);
+    setAdminUploadProgress(`กำลังอัปโหลดรูปเข้าช่อง "${targetUploadSlot.label_display}"...`);
+    try {
+      const saved = await uploadSingleFileToSlot(file, targetUploadSlot, activeCode);
+      const nextUploads = [
+        ...detail.uploads.filter((u) => u.slot_id !== saved.slot_id),
+        saved,
+      ];
+      applyUpdatedUploadsToState(nextUploads);
+      showSuccessToast(`อัปโหลดรูปเข้าช่อง “${targetUploadSlot.label_display}” เรียบร้อยแล้ว`);
+    } catch (err) {
+      setAdminUploadError(err instanceof Error ? err.message : 'อัปโหลดรูปไม่สำเร็จ');
+    } finally {
+      setAdminUploadProgress(null);
+      setTargetUploadSlot(null);
+      if (adminSlotPhotoRef.current) adminSlotPhotoRef.current.value = '';
+    }
+  };
+
+  const handleAdminMultiFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0 || !detail) return;
+    const files = Array.from(fileList);
+    setAdminUploadError(null);
+
+    const occupiedIds = new Set(detail.uploads.map((u) => u.slot_id));
+    const emptySlots = detail.slots.filter((s) => !occupiedIds.has(s.id));
+    const targetSlots =
+      emptySlots.length > 0 ? emptySlots : detail.slots;
+    const pairs = files.slice(0, targetSlots.length).map((f, i) => ({
+      file: f,
+      slot: targetSlots[i],
+    }));
+
+    if (pairs.length === 0) {
+      setAdminUploadError('ไม่มีช่องรูปว่างสำหรับอัปโหลด');
+      return;
+    }
+
+    let workingUploads = [...detail.uploads];
+    let okCount = 0;
+    try {
+      for (let i = 0; i < pairs.length; i++) {
+        setAdminUploadProgress(`กำลังอัปโหลดรูป ${i + 1}/${pairs.length}...`);
+        const saved = await uploadSingleFileToSlot(pairs[i].file, pairs[i].slot, activeCode);
+        workingUploads = [
+          ...workingUploads.filter((u) => u.slot_id !== saved.slot_id),
+          saved,
+        ];
+        okCount += 1;
+        applyUpdatedUploadsToState(workingUploads);
+      }
+      showSuccessToast(`อัปโหลดรูปแทนลูกค้าสำเร็จ ${okCount} รูป`);
+    } catch (err) {
+      setAdminUploadError(
+        err instanceof Error
+          ? err.message
+          : `อัปโหลดสำเร็จ ${okCount}/${pairs.length} รูป กรุณาลองใหม่`,
+      );
+    } finally {
+      setAdminUploadProgress(null);
+      if (adminMultiPhotoRef.current) adminMultiPhotoRef.current.value = '';
+    }
+  };
+
+  const handleAdminDeleteSingleSlot = async (slot: ProductSlot) => {
+    if (!detail || deletingSlotId) return;
+    setDeletingSlotId(slot.id);
+    setAdminUploadError(null);
+    try {
+      await adminDeleteSlotUpload(jwt, activeCode, slot.id);
+      const nextUploads = detail.uploads.filter((u) => u.slot_id !== slot.id);
+      applyUpdatedUploadsToState(nextUploads);
+      showSuccessToast(`ลบรูปในช่อง “${slot.label_display}” แล้ว`);
+    } catch (err) {
+      setAdminUploadError(err instanceof Error ? err.message : 'ลบรูปไม่สำเร็จ');
+    } finally {
+      setDeletingSlotId(null);
     }
   };
 
@@ -1220,32 +1499,110 @@ export function AdminOrderDetailDrawer({
 
                 {shippingExpanded && (
                   <div className="border-t border-[#EAE8E5] px-4 py-4 space-y-4">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[#78726D]">
                         ชื่อผู้รับ · เบอร์โทร · ที่อยู่จัดส่ง
                       </span>
-                      {hasShippingInfo && (
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => void handleCopyShipping()}
-                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-3 text-xs font-semibold text-[#302D2B] transition hover:bg-[#F7F6F4]"
+                          onClick={() =>
+                            editingShipping ? setEditingShipping(false) : openShippingEditor()
+                          }
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#C65137]/40 bg-[#FDF6F4] px-3 text-xs font-semibold text-[#C65137] transition hover:bg-[#C65137] hover:text-white"
                         >
-                          {copiedShipping ? (
-                            <>
-                              <Check className="h-3.5 w-3.5 text-[#146145]" />
-                              คัดลอกแล้ว
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3.5 w-3.5" />
-                              คัดลอกที่อยู่
-                            </>
-                          )}
+                          <Pencil className="h-3.5 w-3.5" />
+                          {editingShipping
+                            ? 'ยกเลิก'
+                            : hasShippingInfo
+                              ? 'แก้ไขที่อยู่'
+                              : 'กรอกที่อยู่ให้ลูกค้า'}
                         </button>
-                      )}
+                        {hasShippingInfo && !editingShipping && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyShipping()}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-3 text-xs font-semibold text-[#302D2B] transition hover:bg-[#F7F6F4]"
+                          >
+                            {copiedShipping ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 text-[#146145]" />
+                                คัดลอกแล้ว
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5" />
+                                คัดลอก
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
-                    {hasShippingInfo ? (
+                    {editingShipping ? (
+                      <div className="space-y-3 rounded-xl border border-[#EAE8E5] bg-[#FAF9F7] p-3.5">
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-[#302D2B]">
+                            ชื่อ-นามสกุลผู้รับ
+                          </label>
+                          <input
+                            type="text"
+                            value={shipNameDraft}
+                            onChange={(e) => setShipNameDraft(e.target.value)}
+                            placeholder="เช่น คุณสมหญิง ใจดี"
+                            className="input-minimal bg-white py-2 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-[#302D2B]">
+                            เบอร์โทรศัพท์
+                          </label>
+                          <input
+                            type="tel"
+                            value={shipPhoneDraft}
+                            onChange={(e) => setShipPhoneDraft(e.target.value)}
+                            placeholder="เช่น 081-234-5678"
+                            className="input-minimal bg-white py-2 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-[#302D2B]">
+                            ที่อยู่จัดส่ง (ก๊อปวางจากแชทได้เลย)
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={shipAddressDraft}
+                            onChange={(e) => setShipAddressDraft(e.target.value)}
+                            placeholder="บ้านเลขที่ / ถนน / ตำบล / อำเภอ / จังหวัด / รหัสไปรษณีย์"
+                            className="input-minimal bg-white py-2 text-sm resize-y"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={savingShipping}
+                            onClick={() => setEditingShipping(false)}
+                            className="min-h-[38px] rounded-full border border-[#EAE8E5] bg-white px-4 text-xs font-semibold text-[#302D2B]"
+                          >
+                            ยกเลิก
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingShipping}
+                            onClick={() => void handleSaveCustomerShipping()}
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#C65137] px-4 text-xs font-bold text-white hover:bg-[#AE422A] disabled:opacity-50"
+                          >
+                            {savingShipping ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Check className="h-3.5 w-3.5" />
+                            )}
+                            บันทึกที่อยู่จัดส่ง
+                          </button>
+                        </div>
+                      </div>
+                    ) : hasShippingInfo ? (
                       <dl className="divide-y divide-[#EAE8E5] text-xs sm:text-sm">
                         <div className="flex justify-between gap-4 py-2">
                           <dt className="text-[#78726D]">ชื่อผู้รับ</dt>
@@ -1268,7 +1625,7 @@ export function AdminOrderDetailDrawer({
                       </dl>
                     ) : (
                       <p className="rounded-xl bg-[#FAF9F7] px-3 py-2.5 text-xs text-[#78726D]">
-                        ลูกค้ายังไม่ได้กรอกชื่อ-ที่อยู่จัดส่งในหน้าเว็บ
+                        ลูกค้ายังไม่ได้กรอกชื่อ-ที่อยู่จัดส่ง (กด “กรอกที่อยู่ให้ลูกค้า” ด้านบนเพื่อกรอกแทนได้ทันที)
                       </p>
                     )}
 
@@ -1362,13 +1719,80 @@ export function AdminOrderDetailDrawer({
                 )}
               </div>
 
-              {/* 4. Photo Preview */}
+              {/* 4. Photo Preview + Admin Upload on Behalf of Customer */}
               <div className="rounded-2xl border border-[#EAE8E5] bg-white p-4">
-                <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[#78726D]">
-                  {isUnlimitedPairProduct(detail.product)
-                    ? `พรีวิวรูปกรอบขาว 4×6 นิ้ว (${detail.uploads.length} รูป)`
-                    : `พรีวิวผังรูปและข้อความ (${detail.uploads.length}/${detail.slots.length})`}
-                </h3>
+                <input
+                  ref={adminMultiPhotoRef}
+                  type="file"
+                  multiple
+                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif"
+                  className="hidden"
+                  onChange={(e) => void handleAdminMultiFiles(e.target.files)}
+                />
+                <input
+                  ref={adminSlotPhotoRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif"
+                  className="hidden"
+                  onChange={(e) => void handleAdminSingleSlotFile(e.target.files?.[0])}
+                />
+
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[#78726D]">
+                      {isUnlimitedPairProduct(detail.product)
+                        ? `พรีวิวรูปกรอบขาว 4×6 นิ้ว (${detail.uploads.length} รูป)`
+                        : `พรีวิวผังรูปและข้อความ (${detail.uploads.length}/${detail.slots.length})`}
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-[#78726D]">
+                      แตะที่ช่องรูปหรือกดปุ่มด้านขวาเพื่ออัปโหลด/เปลี่ยนรูปแทนลูกค้าได้ทันที
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={Boolean(adminUploadProgress)}
+                      onClick={() => adminMultiPhotoRef.current?.click()}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#1E7E52] px-3.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#176441] active:scale-[0.97] disabled:opacity-50"
+                    >
+                      {adminUploadProgress ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          กำลังอัปโหลด...
+                        </>
+                      ) : (
+                        <>
+                          <ImagePlus className="h-3.5 w-3.5" />
+                          อัปโหลดรูปแทนลูกค้า
+                        </>
+                      )}
+                    </button>
+                    {uploadLinkPath && (
+                      <a
+                        href={uploadLinkPath}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="เปิดหน้าอัปโหลดมุมมองลูกค้า"
+                        className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-full border border-[#EAE8E5] bg-white text-[#5A544F] transition hover:border-[#C65137]/50 hover:text-[#C65137]"
+                      >
+                        <ExternalLink className="h-4 w-4" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                {adminUploadProgress && (
+                  <div className="mb-3 flex items-center gap-2 rounded-xl border border-[#C5E9D6] bg-[#E5F6ED] px-3 py-2 text-xs font-semibold text-[#146145]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>{adminUploadProgress}</span>
+                  </div>
+                )}
+
+                {adminUploadError && (
+                  <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                    {adminUploadError}
+                  </div>
+                )}
                 {isUnlimitedPairProduct(detail.product) ? (
                   <div className="space-y-3">
                     {detail.uploads.length > 0 && (() => {
@@ -1433,11 +1857,28 @@ export function AdminOrderDetailDrawer({
                                   <span className="truncate font-medium text-[#302D2B]">
                                     {slot.label_display}
                                   </span>
-                                  {edited && (
-                                    <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-900">
-                                      ซูม {Math.round(transform.zoom * 100)}%
-                                    </span>
-                                  )}
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    {edited && (
+                                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-900">
+                                        {Math.round(transform.zoom * 100)}%
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAdminSelectSlotForUpload(slot)}
+                                      className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-[#C65137] hover:bg-[#FDF6F4]"
+                                    >
+                                      เปลี่ยน
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={deletingSlotId === slot.id}
+                                      onClick={() => void handleAdminDeleteSingleSlot(slot)}
+                                      className="rounded px-1 py-0.5 text-[10px] font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-40"
+                                    >
+                                      ลบ
+                                    </button>
+                                  </div>
                                 </div>
                               </div>
                             );
@@ -1453,38 +1894,219 @@ export function AdminOrderDetailDrawer({
                     duplicateHashes={duplicateHashes}
                     fieldValues={detail.order.field_values ?? {}}
                     selectedVariant={detail.order.selected_variant ?? {}}
-                    readOnly
+                    readOnly={false}
                     swapSourceSlotId={null}
-                    onSelectSlot={() => {}}
+                    onSelectSlot={(slot) => handleAdminSelectSlotForUpload(slot)}
                   />
                 )}
               </div>
 
-              {/* 5. Variants & Custom Fields */}
+              {/* 5. Variants & Custom Fields (Editable by Admin on behalf of customer) */}
               <div className="rounded-2xl border border-[#EAE8E5] bg-white p-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-[#78726D]">
                     ตัวเลือกกรอบและข้อความลูกค้า
                   </h3>
-                  <button
-                    type="button"
-                    onClick={handleCopyTextForDesigner}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-3 text-xs font-semibold text-[#302D2B] transition hover:bg-[#F7F6F4]"
-                  >
-                    {copiedSummary ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-[#146145]" />
-                        คัดลอกแล้ว
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        คัดลอกข้อมูลออกแบบ
-                      </>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        editingCustomerData
+                          ? setEditingCustomerData(false)
+                          : openCustomerDataEditor()
+                      }
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#C65137]/40 bg-[#FDF6F4] px-3 text-xs font-semibold text-[#C65137] transition hover:bg-[#C65137] hover:text-white"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      {editingCustomerData ? 'ยกเลิก' : 'กรอก/แก้ไขให้ลูกค้า'}
+                    </button>
+                    {!editingCustomerData && (
+                      <button
+                        type="button"
+                        onClick={handleCopyTextForDesigner}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-3 text-xs font-semibold text-[#302D2B] transition hover:bg-[#F7F6F4]"
+                      >
+                        {copiedSummary ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-[#146145]" />
+                            คัดลอกแล้ว
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            คัดลอกออกแบบ
+                          </>
+                        )}
+                      </button>
                     )}
-                  </button>
+                  </div>
                 </div>
 
+                {editingCustomerData ? (
+                  <div className="space-y-3.5 rounded-xl border border-[#EAE8E5] bg-[#FAF9F7] p-3.5">
+                    {/* Product Variants */}
+                    {(detail.product.variants ?? []).map((v) => (
+                      <div key={v.key}>
+                        <label className="mb-1.5 block text-xs font-semibold text-[#302D2B]">
+                          {v.label}
+                        </label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(v.options ?? []).map((opt) => {
+                            const active = variantDraft[v.key] === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() =>
+                                  setVariantDraft((prev) => ({ ...prev, [v.key]: opt.value }))
+                                }
+                                className={`min-h-[34px] rounded-full border px-3 text-xs font-semibold transition ${
+                                  active
+                                    ? 'border-[#C65137] bg-[#C65137] text-white'
+                                    : 'border-[#EAE8E5] bg-white text-[#302D2B]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* Product Custom Fields */}
+                    {detail.fields.map((f) => (
+                      <div key={f.id}>
+                        <label className="mb-1 block text-xs font-semibold text-[#302D2B]">
+                          {f.label_th}
+                        </label>
+                        {f.input_type === 'select' && f.options && f.options.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {f.options.map((opt) => {
+                              const active = (fieldsDraft[f.field_key] ?? '') === opt.value;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() =>
+                                    setFieldsDraft((prev) => ({ ...prev, [f.field_key]: opt.value }))
+                                  }
+                                  className={`min-h-[34px] rounded-full border px-3 text-xs font-semibold ${
+                                    active
+                                      ? 'border-[#302D2B] bg-[#302D2B] text-white'
+                                      : 'border-[#EAE8E5] bg-white text-[#302D2B]'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <input
+                            type="text"
+                            value={fieldsDraft[f.field_key] ?? ''}
+                            onChange={(e) =>
+                              setFieldsDraft((prev) => ({
+                                ...prev,
+                                [f.field_key]: e.target.value,
+                              }))
+                            }
+                            placeholder={f.default_value ?? ''}
+                            className="input-minimal bg-white py-2 text-sm"
+                          />
+                        )}
+                      </div>
+                    ))}
+
+                    {/* Optional Single-Frame Caption & Orientation */}
+                    {detail.slots.length <= 1 && !isUnlimitedPairProduct(detail.product) && (
+                      <>
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-[#302D2B]">
+                            ข้อความบนรูป / กรอบ (ไม่บังคับ)
+                          </label>
+                          <input
+                            type="text"
+                            value={fieldsDraft.frame_caption ?? ''}
+                            onChange={(e) =>
+                              setFieldsDraft((prev) => ({
+                                ...prev,
+                                frame_caption: e.target.value,
+                              }))
+                            }
+                            placeholder="เช่น Happy Birthday, ชื่อคู่รัก, วันที่พิเศษ"
+                            className="input-minimal bg-white py-2 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-[#302D2B]">
+                            แนวกรอบ
+                          </label>
+                          <div className="inline-flex rounded-full border border-[#EAE8E5] bg-white p-0.5">
+                            {[
+                              { val: 'portrait', label: 'แนวตั้ง (4×6)' },
+                              { val: 'landscape', label: 'แนวนอน (6×4)' },
+                            ].map((o) => (
+                              <button
+                                key={o.val}
+                                type="button"
+                                onClick={() =>
+                                  setFieldsDraft((prev) => ({ ...prev, frame_orientation: o.val }))
+                                }
+                                className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                                  fieldsDraft.frame_orientation === o.val
+                                    ? 'bg-[#302D2B] text-white'
+                                    : 'text-[#5A544F]'
+                                }`}
+                              >
+                                {o.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    )}
+
+                    {/* Customer Note */}
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-[#302D2B]">
+                        หมายเหตุเพิ่มเติม
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={noteDraft}
+                        onChange={(e) => setNoteDraft(e.target.value)}
+                        placeholder="รายละเอียดเพิ่มเติมจากลูกค้าในแชท"
+                        className="input-minimal bg-white py-2 text-sm resize-y"
+                      />
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={savingCustomerData}
+                        onClick={() => setEditingCustomerData(false)}
+                        className="min-h-[38px] rounded-full border border-[#EAE8E5] bg-white px-4 text-xs font-semibold text-[#302D2B]"
+                      >
+                        ยกเลิก
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingCustomerData}
+                        onClick={() => void handleSaveCustomerData()}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#C65137] px-4 text-xs font-bold text-white hover:bg-[#AE422A] disabled:opacity-50"
+                      >
+                        {savingCustomerData ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Check className="h-3.5 w-3.5" />
+                        )}
+                        บันทึกข้อมูลให้ลูกค้า
+                      </button>
+                    </div>
+                  </div>
+                ) : (
                 <dl className="divide-y divide-[#EAE8E5] text-xs sm:text-sm">
                   {(detail.product.variants ?? []).map((v) => {
                     const val = detail.order.selected_variant?.[v.key];
@@ -1537,6 +2159,7 @@ export function AdminOrderDetailDrawer({
                     </div>
                   )}
                 </dl>
+                )}
 
                 {(() => {
                   const modified = getModifiedSlotLabels(detail.slots, detail.order.field_values);

@@ -287,6 +287,7 @@ interface PatchAdminOrderBody {
   customer_name?: string | null;
   external_ref?: string | null;
   customer_note?: string | null;
+  selected_variant?: Record<string, string>;
   field_values?: Record<string, string>;
   bundle_item_updates?: Array<{
     order_code: string;
@@ -360,7 +361,15 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     await ensureDynamicSlotsUpTo(auth.supabase, currentOrder.product_id, cleanFrames);
   }
 
-  // 2. Merge explicit field_values patch (e.g. economics, tracking, _bundle_label)
+  // 2. Merge explicit selected_variant & field_values patch (e.g. admin editing for customer, economics, tracking)
+  if (body.selected_variant && typeof body.selected_variant === 'object') {
+    updates.selected_variant = {
+      ...((updates.selected_variant as Record<string, string> | undefined) ??
+        (currentOrder.selected_variant as Record<string, string> | null) ??
+        {}),
+      ...body.selected_variant,
+    };
+  }
   if (body.field_values && typeof body.field_values === 'object') {
     Object.assign(existingFieldValues, body.field_values);
     updates.field_values = existingFieldValues;
@@ -615,6 +624,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     body.customer_name !== undefined ||
     body.external_ref !== undefined ||
     body.customer_note !== undefined ||
+    Boolean(body.field_values && 'shipping_name' in body.field_values) ||
+    Boolean(body.field_values && 'shipping_phone' in body.field_values) ||
+    Boolean(body.field_values && 'shipping_address' in body.field_values) ||
     Boolean(body.field_values?.tracking_number) ||
     Boolean(body.field_values?.shipping_carrier);
 
@@ -642,6 +654,15 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
           const sibFv: Record<string, string> = {
             ...((sib.field_values as Record<string, string> | null) ?? {}),
           };
+          if (body.field_values && 'shipping_name' in body.field_values) {
+            sibFv.shipping_name = body.field_values.shipping_name;
+          }
+          if (body.field_values && 'shipping_phone' in body.field_values) {
+            sibFv.shipping_phone = body.field_values.shipping_phone;
+          }
+          if (body.field_values && 'shipping_address' in body.field_values) {
+            sibFv.shipping_address = body.field_values.shipping_address;
+          }
           if (body.field_values?.shipping_carrier) {
             sibFv.shipping_carrier = body.field_values.shipping_carrier;
           }
