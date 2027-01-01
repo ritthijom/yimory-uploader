@@ -191,7 +191,79 @@ export function uploadBlobToPresignedUrl(
 }
 
 function buildOrderSummaryText(data: ExportUrlsResponse): string {
-  const { order, product, fields, files } = data;
+  const { order, product, fields, files, bundleSections } = data;
+
+  if (bundleSections && bundleSections.length >= 2) {
+    const lines: string[] = [
+      '====================================================',
+      `YIMORY STUDIO — MULTI-ITEM ORDER SUMMARY (${bundleSections.length} ชิ้นงาน)`,
+      '====================================================',
+      `Order Code    : ${order.order_code}`,
+      `Status        : ${order.status}`,
+      `Channel       : ${order.channel}`,
+      `External Ref  : ${order.external_ref ?? '-'}`,
+      `Customer Name : ${order.customer_name ?? '-'}`,
+      `Submitted At  : ${order.submitted_at ?? '-'}`,
+      `Exported At   : ${new Date().toISOString()}`,
+    ];
+
+    if (
+      order.field_values?.shipping_name ||
+      order.field_values?.shipping_phone ||
+      order.field_values?.shipping_address
+    ) {
+      lines.push(
+        '',
+        '--- SHIPPING INFO (ข้อมูลจัดส่งรวม 1 กล่อง) ---',
+        `ชื่อผู้รับ : ${order.field_values?.shipping_name || '-'}`,
+        `เบอร์โทร  : ${order.field_values?.shipping_phone || '-'}`,
+        `ที่อยู่    : ${order.field_values?.shipping_address || '-'}`,
+      );
+    }
+
+    for (const sec of bundleSections) {
+      lines.push(
+        '',
+        '----------------------------------------------------',
+        `ชิ้นที่ ${sec.itemIndex}: ${sec.product.name}${sec.itemLabel ? ` (${sec.itemLabel})` : ''}`,
+        `Folder        : ${sec.folderName}/`,
+        `Sub-Code      : ${sec.order.order_code}`,
+        '----------------------------------------------------',
+      );
+      for (const variantDef of sec.product.variants ?? []) {
+        const val = sec.order.selected_variant?.[variantDef.key];
+        const opt = variantDef.options?.find((o) => o.value === val);
+        lines.push(
+          `${variantDef.label} (${variantDef.key}): ${opt ? `${opt.label} [${val}]` : val ?? '-'}`,
+        );
+      }
+      if (sec.order.field_values?.frame_caption?.trim()) {
+        lines.push(`ข้อความบนรูป/กรอบ: ${sec.order.field_values.frame_caption.trim()}`);
+      }
+      for (const f of sec.fields) {
+        const val = (sec.order.field_values?.[f.field_key] ?? '').trim();
+        if (val) lines.push(`${f.label_th}: ${val}`);
+      }
+      const customLabels = Object.entries(sec.order.field_values ?? {}).filter(
+        ([k, v]) => k.startsWith('slot_label_') && Boolean(v?.trim()),
+      );
+      if (customLabels.length > 0) {
+        lines.push('ป้ายชื่อเดือน/ช่องที่ลูกค้าแก้ไข:');
+        for (const [k, v] of customLabels) {
+          lines.push(`  - ${k.replace(/^slot_label_/, '')}: ${v.trim()}`);
+        }
+      }
+      lines.push(`ไฟล์รูป (${sec.files.length} รูป):`);
+      for (const f of sec.files) {
+        const dim = f.width && f.height ? `${f.width}x${f.height}px` : 'unknown';
+        lines.push(`  - ${f.renamedFilename} | ${f.labelDisplay} | ${dim}`);
+      }
+    }
+
+    lines.push('');
+    return lines.join('\n');
+  }
+
   const lines: string[] = [
     '====================================================',
     `YIMORY STUDIO — ORDER EXPORT SUMMARY`,
@@ -221,6 +293,9 @@ function buildOrderSummaryText(data: ExportUrlsResponse): string {
   }
 
   lines.push('', '--- CUSTOM FIELDS ---');
+  if (order.field_values?.frame_caption?.trim()) {
+    lines.push(`ข้อความบนรูป/กรอบ (frame_caption): ${order.field_values.frame_caption.trim()}`);
+  }
   for (const f of fields) {
     const val = order.field_values?.[f.field_key] ?? '';
     lines.push(`${f.label_th} (${f.field_key}): ${val || '-'}`);

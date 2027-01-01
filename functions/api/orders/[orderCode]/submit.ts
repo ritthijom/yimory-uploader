@@ -1,6 +1,8 @@
 import { authenticateOrderRequest, sanitizeOrderForCustomer } from '../../../_lib/auth';
+import { parseBundleChildren } from '../../../_lib/bundle';
 import type { Env } from '../../../_lib/env';
 import { errorResponse, jsonResponse, parseJsonBody } from '../../../_lib/http';
+import { applyEffectiveStatusToOrder } from '../../../_lib/orderStatus';
 
 interface SubmitOrderBody {
   allowIncomplete?: boolean;
@@ -17,7 +19,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     return jsonResponse({ order: sanitizeOrderForCustomer(order) });
   }
 
-  if (order.status !== 'PENDING_UPLOAD') {
+  if (order.status !== 'PENDING_UPLOAD' && order.status !== 'PENDING_PAYMENT') {
     return errorResponse('สถานะออเดอร์ไม่สามารถยืนยันส่งรูปซ้ำได้', 409, 'ORDER_LOCKED');
   }
 
@@ -48,8 +50,29 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   }
 
   const uploadedSlotIds = new Set((uploadsRes.data ?? []).map((u) => u.slot_id));
+  const bundleChildCodes = parseBundleChildren(
+    (order.field_values as Record<string, string> | null) ?? null,
+  );
 
-  if (uploadedSlotIds.size === 0) {
+  let totalBundleUploads = uploadedSlotIds.size;
+  if (totalBundleUploads === 0 && bundleChildCodes.length > 0) {
+    const { data: childOrders } = await supabase
+      .from('orders')
+      .select('id')
+      .in('order_code', bundleChildCodes);
+    if (childOrders && childOrders.length > 0) {
+      const { count } = await supabase
+        .from('order_uploads')
+        .select('id', { count: 'exact', head: true })
+        .in(
+          'order_id',
+          childOrders.map((c) => c.id),
+        );
+      totalBundleUploads += count ?? 0;
+    }
+  }
+
+  if (totalBundleUploads === 0) {
     return errorResponse(
       'กรุณาอัปโหลดรูปอย่างน้อย 1 รูปก่อนกดยืนยันส่งงาน',
       400,
@@ -110,7 +133,23 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     return errorResponse('ไม่สามารถอัปเดตสถานะออเดอร์ได้ กรุณาลองใหม่อีกครั้ง', 500, 'DB_ERROR');
   }
 
+  // Also mark sibling bundle children submitted if this is a multi-item bundle primary order
+  const childCodes = parseBundleChildren(
+    (updated.field_values as Record<string, string> | null) ?? null,
+  );
+  if (childCodes.length > 0) {
+    await supabase
+      .from('orders')
+      .update({
+        status: 'SUBMITTED',
+        submitted_at: now,
+        updated_at: now,
+      })
+      .in('order_code', childCodes)
+      .in('status', ['PENDING_UPLOAD', 'PENDING_PAYMENT']);
+  }
+
   return jsonResponse({
-    order: sanitizeOrderForCustomer(updated),
+    order: applyEffectiveStatusToOrder(sanitizeOrderForCustomer(updated)),
   });
 };

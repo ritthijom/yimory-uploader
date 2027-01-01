@@ -289,6 +289,13 @@ export function fetchAdminOrders(
   });
 }
 
+export interface CreateAdminOrderItemInput {
+  productId: string;
+  selectedVariant?: Record<string, string>;
+  initialFrameCount?: number;
+  itemLabel?: string;
+}
+
 export function createAdminOrder(
   jwt: string,
   payload: {
@@ -302,8 +309,14 @@ export function createAdminOrder(
     initialFrameCount?: number;
     initialStatus?: 'PENDING_UPLOAD' | 'PENDING_PAYMENT';
     customerNote?: string;
+    items?: CreateAdminOrderItemInput[];
   },
-): Promise<{ order: Order; uploadToken: string; uploadPath: string }> {
+): Promise<{
+  order: Order;
+  bundleOrders?: Order[];
+  uploadToken: string;
+  uploadPath: string;
+}> {
   return requestJson('/api/admin/orders', {
     method: 'POST',
     headers: adminHeaders(jwt, true),

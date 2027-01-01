@@ -50,7 +50,7 @@ import {
   type CustomerOrderPayload,
   type OrderStatus,
 } from '../types/domain';
-import { ProductSymbolIcon } from './ProductSymbolIcon';
+import { getShortProductName, ProductSymbolIcon } from './ProductSymbolIcon';
 import { SlotGrid } from './SlotGrid';
 import { StatusBadge } from './StatusBadge';
 import { WarmSelect } from './WarmSelect';
@@ -114,6 +114,7 @@ export function AdminOrderDetailDrawer({
   onExportZip,
   onDeleted,
 }: AdminOrderDetailDrawerProps) {
+  const [activeCode, setActiveCode] = useState(orderCode);
   const [detail, setDetail] = useState<CustomerOrderPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -172,13 +173,19 @@ export function AdminOrderDetailDrawer({
   };
 
   useEffect(() => {
+    setActiveCode(orderCode);
+  }, [orderCode]);
+
+  useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setShippingExpanded(false);
+    if (activeCode === orderCode) {
+      setShippingExpanded(false);
+    }
     setTrackingError(null);
 
-    fetchAdminOrderDetail(jwt, orderCode)
+    fetchAdminOrderDetail(jwt, activeCode)
       .then((data) => {
         if (!cancelled) {
           setDetail(data);
@@ -198,7 +205,7 @@ export function AdminOrderDetailDrawer({
     return () => {
       cancelled = true;
     };
-  }, [jwt, orderCode]);
+  }, [jwt, activeCode, orderCode]);
 
   const uploadsBySlotId = useMemo(
     () => new Map((detail?.uploads ?? []).map((u) => [u.slot_id, u])),
@@ -447,6 +454,13 @@ export function AdminOrderDetailDrawer({
     setTimeout(() => setCopiedLink(false), 2200);
   };
 
+  const bundleSiblings = detail?.bundle_siblings ?? [];
+  const isBundle = bundleSiblings.length >= 2;
+  const activeSibling = bundleSiblings.find((s) => s.order_code === activeCode) ?? null;
+  const totalExportUploads = isBundle
+    ? bundleSiblings.reduce((sum, s) => sum + s.upload_count, 0)
+    : (detail?.uploads.length ?? 0);
+
   const hasShippingInfo = Boolean(
     detail?.order.field_values?.shipping_name ||
       detail?.order.field_values?.shipping_phone ||
@@ -510,6 +524,53 @@ export function AdminOrderDetailDrawer({
           </div>
         )}
 
+        {/* Multi-Item Bundle Switcher Strip */}
+        {isBundle && (
+          <div className="border-b border-[#EAE8E5] bg-[#FAF9F7] px-4 py-2.5 sm:px-5">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[#C65137]">
+                ออเดอร์รวม {bundleSiblings.length} ชิ้นงาน · สลับดูรูปและข้อความแต่ละชิ้น
+              </span>
+              <span className="text-[11px] font-semibold text-[#78726D] tabular-nums">
+                รวม {totalExportUploads} รูป
+              </span>
+            </div>
+            <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+              {bundleSiblings.map((sib) => {
+                const isActive = sib.order_code === activeCode;
+                const progressStr =
+                  sib.layout_type === 'unlimited_pairs'
+                    ? `${sib.upload_count} รูป`
+                    : `${sib.upload_count}/${sib.total_slots}`;
+                return (
+                  <button
+                    key={sib.order_code}
+                    type="button"
+                    onClick={() => setActiveCode(sib.order_code)}
+                    className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition ${
+                      isActive
+                        ? 'border-[#302D2B] bg-[#302D2B] text-white'
+                        : 'border-[#EAE8E5] bg-white text-[#302D2B] hover:border-[#C65137]/50'
+                    }`}
+                  >
+                    <span className="opacity-75">ชิ้น {sib.item_index}:</span>
+                    <span className="max-w-[140px] truncate">
+                      {sib.item_label || getShortProductName(sib.product_name)}
+                    </span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                        isActive ? 'bg-white/20 text-white' : 'bg-[#F5F3F0] text-[#5A544F]'
+                      }`}
+                    >
+                      {progressStr}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Drawer Body */}
         <div className="flex-1 overflow-y-auto bg-[#FAF9F7] px-4 py-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-5">
           {loading ? (
@@ -550,7 +611,7 @@ export function AdminOrderDetailDrawer({
                         disabled={updatingStatus || quickStatusBusy}
                         onClick={() => {
                           const nextTarget: OrderStatus =
-                            detail.uploads.length > 0 ? 'SUBMITTED' : 'PENDING_UPLOAD';
+                            totalExportUploads > 0 ? 'SUBMITTED' : 'PENDING_UPLOAD';
                           void handleSafeStatusUpdate(
                             nextTarget,
                             nextTarget === 'SUBMITTED'
@@ -561,7 +622,7 @@ export function AdminOrderDetailDrawer({
                         className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[#1E7E52] px-4 text-sm font-bold text-white shadow-sm transition hover:bg-[#176441] active:scale-[0.98] disabled:opacity-50"
                       >
                         <Check className="h-4 w-4" />
-                        {detail.uploads.length > 0
+                        {totalExportUploads > 0
                           ? 'ยืนยันรับโอนแล้ว → ส่งรูปแล้ว'
                           : 'ยืนยันรับโอนแล้ว → รอส่งรูป'}
                       </button>
@@ -595,7 +656,7 @@ export function AdminOrderDetailDrawer({
                     <>
                       <button
                         type="button"
-                        disabled={detail.uploads.length === 0 || exporting}
+                        disabled={totalExportUploads === 0 || exporting}
                         onClick={async () => {
                           await onExportZip(orderCode);
                           setDetail((prev) =>
@@ -615,7 +676,9 @@ export function AdminOrderDetailDrawer({
                         ) : (
                           <>
                             <Download className="h-4 w-4" />
-                            ดาวน์โหลด ZIP ({detail.uploads.length} รูป)
+                            {isBundle
+                              ? `ดาวน์โหลด ZIP รวม ${bundleSiblings.length} ชิ้น (${totalExportUploads} รูป)`
+                              : `ดาวน์โหลด ZIP (${totalExportUploads} รูป)`}
                           </>
                         )}
                       </button>
@@ -650,12 +713,12 @@ export function AdminOrderDetailDrawer({
                       </button>
                       <button
                         type="button"
-                        disabled={detail.uploads.length === 0 || exporting}
+                        disabled={totalExportUploads === 0 || exporting}
                         onClick={() => void onExportZip(orderCode)}
                         className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-4 text-sm font-semibold text-[#302D2B] transition hover:bg-[#F7F6F4] active:scale-[0.98] disabled:opacity-50"
                       >
                         <Download className="h-4 w-4" />
-                        ZIP
+                        {isBundle ? `ZIP (${totalExportUploads})` : 'ZIP'}
                       </button>
                     </>
                   )}
@@ -803,7 +866,7 @@ export function AdminOrderDetailDrawer({
 
                   {detail.order.status !== 'SUBMITTED' &&
                     detail.order.status !== 'DRAFTING' &&
-                    detail.uploads.length > 0 && (
+                    totalExportUploads > 0 && (
                       <button
                         type="button"
                         disabled={exporting}
@@ -815,7 +878,7 @@ export function AdminOrderDetailDrawer({
                         ) : (
                           <Download className="h-3.5 w-3.5" />
                         )}
-                        ZIP ({detail.uploads.length})
+                        ZIP ({totalExportUploads})
                       </button>
                     )}
                 </div>
@@ -831,6 +894,18 @@ export function AdminOrderDetailDrawer({
                     className="h-12 w-12"
                   />
                   <div className="min-w-0 flex-1">
+                    {isBundle && activeSibling && (
+                      <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-md bg-[#302D2B] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          ชิ้นที่ {activeSibling.item_index} / {bundleSiblings.length}
+                        </span>
+                        {activeSibling.item_label && (
+                          <span className="rounded-md bg-[#FDF6F4] px-2 py-0.5 text-[10px] font-semibold text-[#C65137]">
+                            {activeSibling.item_label}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <p className="text-sm font-bold text-[#302D2B]">{detail.product.name}</p>
                     <p className="mt-0.5 text-xs text-[#78726D]">
                       {(detail.product.variants ?? [])
@@ -1459,7 +1534,7 @@ export function AdminOrderDetailDrawer({
                       type="button"
                       disabled={
                         deleting ||
-                        (detail.uploads.length === 0 && (detail.proofs ?? []).length === 0)
+                        (totalExportUploads === 0 && (detail.proofs ?? []).length === 0)
                       }
                       onClick={() => setDeleteModeConfirm('files_only')}
                       className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-amber-300 bg-white px-3.5 text-xs font-semibold text-amber-900 transition hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
@@ -1481,8 +1556,12 @@ export function AdminOrderDetailDrawer({
                   <div className="mt-3 rounded-xl border border-rose-300 bg-white p-3 text-xs">
                     <p className="font-semibold text-rose-900">
                       {deleteModeConfirm === 'files_only'
-                        ? `ยืนยันล้างไฟล์รูปและดราฟต์ทั้งหมดของ ${orderCode} ออกจาก R2?`
-                        : `ยืนยันลบออเดอร์ ${orderCode} พร้อมไฟล์รูปทั้งหมดถาวร?`}
+                        ? isBundle
+                          ? `ยืนยันล้างไฟล์รูปและดราฟต์ทั้ง ${bundleSiblings.length} ชิ้นของ ${orderCode} ออกจาก R2?`
+                          : `ยืนยันล้างไฟล์รูปและดราฟต์ทั้งหมดของ ${orderCode} ออกจาก R2?`
+                        : isBundle
+                          ? `ยืนยันลบออเดอร์รวม ${bundleSiblings.length} ชิ้น (${orderCode}) พร้อมไฟล์รูปทั้งหมดถาวร?`
+                          : `ยืนยันลบออเดอร์ ${orderCode} พร้อมไฟล์รูปทั้งหมดถาวร?`}
                     </p>
                     <p className="mt-1 text-[11px] text-[#78726D]">
                       การลบนี้ไม่สามารถกู้คืนได้ กรุณาตรวจสอบว่าได้ Export ZIP เก็บไว้แล้ว

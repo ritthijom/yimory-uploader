@@ -12,6 +12,12 @@ import {
 import type { Env } from '../../_lib/env';
 import { errorResponse, jsonResponse, parseJsonBody } from '../../_lib/http';
 import {
+  getBundleId,
+  getBundleItemIndex,
+  isBundleChild,
+  parseBundleChildren,
+} from '../../_lib/bundle';
+import {
   applyEffectiveStatusToOrder,
   PENDING_PAYMENT_STATUS,
   resolveEffectiveOrderStatus,
@@ -184,17 +190,19 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     const uploadsArr = Array.isArray(row.order_uploads) ? row.order_uploads : [];
     const counts = productSlotTotals.get(row.product_id) ?? { total: 0, required: 0 };
     const prod = (Array.isArray(row.products) ? row.products[0] : row.products) as
-      | { layout_type?: string; slug?: string }
+      | { id: string; slug: string; name: string; layout_type: string; layout_config?: Record<string, unknown> }
       | null;
     const isUnlimited =
       prod?.layout_type === 'unlimited_pairs' || prod?.slug === 'frame-4x6-pair';
     const { order_uploads: _u, ...rest } = row;
+    const fv = (rest.field_values as Record<string, string> | null) ?? null;
     const effectiveStatus = resolveEffectiveOrderStatus({
       status: String(rest.status ?? ''),
-      field_values: (rest.field_values as Record<string, string> | null) ?? null,
+      field_values: fv,
     });
     return {
       ...rest,
+      products: prod,
       status: effectiveStatus,
       upload_count: uploadsArr.length,
       total_slots: isUnlimited
@@ -204,12 +212,74 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     };
   });
 
+  // Group multi-item bundle children under their primary parent order
+  const childrenByBundleId = new Map<string, typeof formattedRaw>();
+  for (const row of formattedRaw) {
+    const fv = (row.field_values as Record<string, string> | null) ?? null;
+    if (isBundleChild({ field_values: fv })) {
+      const bId = getBundleId({ order_code: row.order_code, field_values: fv });
+      if (bId) {
+        const list = childrenByBundleId.get(bId) ?? [];
+        list.push(row);
+        childrenByBundleId.set(bId, list);
+      }
+    }
+  }
+
+  const groupedTopLevel = formattedRaw
+    .filter((row) => {
+      const fv = (row.field_values as Record<string, string> | null) ?? null;
+      if (!isBundleChild({ field_values: fv })) return true;
+      // Keep orphan child visible only if its parent isn't in the result set
+      const bId = getBundleId({ order_code: row.order_code, field_values: fv });
+      return !bId || !formattedRaw.some((p) => p.order_code === bId);
+    })
+    .map((row) => {
+      const children = childrenByBundleId.get(row.order_code) ?? [];
+      if (children.length === 0) return row;
+
+      const allMembers = [row, ...children].sort(
+        (a, b) =>
+          getBundleItemIndex({ field_values: a.field_values as Record<string, string> | null }) -
+          getBundleItemIndex({ field_values: b.field_values as Record<string, string> | null }),
+      );
+
+      const bundleItems = allMembers.map((m, idx) => {
+        const mFv = (m.field_values as Record<string, string> | null) ?? null;
+        return {
+          order_code: m.order_code,
+          product_id: m.product_id,
+          product_name: m.products?.name ?? 'สินค้า',
+          product_slug: m.products?.slug ?? '',
+          layout_type: m.products?.layout_type ?? 'grid',
+          item_index: idx + 1,
+          item_label: mFv?._bundle_label || null,
+          upload_count: m.upload_count,
+          total_slots: m.total_slots,
+          required_slots: m.required_slots,
+          status: m.status,
+        };
+      });
+
+      const totalUploads = bundleItems.reduce((sum, it) => sum + it.upload_count, 0);
+      const totalSlots = bundleItems.reduce((sum, it) => sum + it.total_slots, 0);
+      const requiredSlots = bundleItems.reduce((sum, it) => sum + it.required_slots, 0);
+
+      return {
+        ...row,
+        upload_count: totalUploads,
+        total_slots: totalSlots,
+        required_slots: requiredSlots,
+        bundle_items: bundleItems,
+      };
+    });
+
   const formatted =
     statusFilter && statusFilter !== 'ALL'
-      ? formattedRaw.filter((row) => row.status === statusFilter)
-      : formattedRaw;
+      ? groupedTopLevel.filter((row) => row.status === statusFilter)
+      : groupedTopLevel;
 
-  const effectiveSubmittedInList = formattedRaw.filter((row) => row.status === 'SUBMITTED').length;
+  const effectiveSubmittedInList = groupedTopLevel.filter((row) => row.status === 'SUBMITTED').length;
 
   return jsonResponse({
     admin: auth.admin,
@@ -217,12 +287,19 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     meta: {
       storeSubmittedCount:
         !statusFilter || statusFilter === 'ALL'
-          ? Math.min(storeSubmittedCount, effectiveSubmittedInList)
+          ? effectiveSubmittedInList
           : storeSubmittedCount,
       totalMatching: formatted.length,
     },
   });
 };
+
+interface CreateOrderItemInput {
+  productId: string;
+  selectedVariant?: Record<string, string>;
+  initialFrameCount?: number;
+  itemLabel?: string;
+}
 
 interface CreateOrderBody {
   orderCode?: string;
@@ -235,6 +312,7 @@ interface CreateOrderBody {
   initialFrameCount?: number;
   initialStatus?: 'PENDING_UPLOAD' | 'PENDING_PAYMENT';
   customerNote?: string;
+  items?: CreateOrderItemInput[];
 }
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
@@ -242,8 +320,21 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!auth.ok) return auth.response;
 
   const body = await parseJsonBody<CreateOrderBody>(request);
-  if (!body || !body.productId) {
-    return errorResponse('กรุณาเลือกสินค้า (productId)', 400, 'MISSING_PRODUCT');
+  const normalizedItems: CreateOrderItemInput[] =
+    Array.isArray(body?.items) && body!.items.length > 0
+      ? body!.items.filter((it) => Boolean(it?.productId))
+      : body?.productId
+        ? [
+            {
+              productId: body.productId,
+              selectedVariant: body.selectedVariant,
+              initialFrameCount: body.initialFrameCount,
+            },
+          ]
+        : [];
+
+  if (!body || normalizedItems.length === 0) {
+    return errorResponse('กรุณาเลือกสินค้าอย่างน้อย 1 รายการ', 400, 'MISSING_PRODUCT');
   }
 
   const channel = body.channel ?? 'FB';
@@ -251,70 +342,100 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return errorResponse('ช่องทางสั่งซื้อไม่ถูกต้อง (FB / LINE / SP / TM / DIRECT)', 400, 'INVALID_CHANNEL');
   }
 
-  const [productRes, fieldsRes] = await Promise.all([
+  const uniqueProductIds = Array.from(new Set(normalizedItems.map((it) => it.productId)));
+  const [productsRes, fieldsRes] = await Promise.all([
     auth.supabase
       .from('products')
       .select('id, slug, name, layout_type, layout_config, variants')
-      .eq('id', body.productId)
-      .maybeSingle(),
+      .in('id', uniqueProductIds),
     auth.supabase
       .from('product_fields')
-      .select('field_key, default_value')
-      .eq('product_id', body.productId),
+      .select('product_id, field_key, default_value')
+      .in('product_id', uniqueProductIds),
   ]);
 
-  if (productRes.error || !productRes.data) {
+  if (productsRes.error || !productsRes.data || productsRes.data.length === 0) {
     return errorResponse('ไม่พบสินค้าที่เลือก', 404, 'PRODUCT_NOT_FOUND');
   }
 
-  const defaultVariant: Record<string, string> = {};
-  const variantDefs = (productRes.data.variants ?? []) as ProductVariantDef[];
-  for (const v of variantDefs) {
-    if (v.default) {
-      defaultVariant[v.key] = v.default;
-    } else if (v.options && v.options.length > 0) {
-      defaultVariant[v.key] = v.options[0].value;
-    }
-  }
-
-  const defaultFieldValues: Record<string, string> = {};
+  const productById = new Map(productsRes.data.map((p) => [p.id, p]));
+  const fieldsByProductId = new Map<string, Array<{ field_key: string; default_value: string | null }>>();
   for (const f of fieldsRes.data ?? []) {
-    if (f.default_value) {
-      defaultFieldValues[f.field_key] = f.default_value;
+    const arr = fieldsByProductId.get(f.product_id) ?? [];
+    arr.push(f);
+    fieldsByProductId.set(f.product_id, arr);
+  }
+
+  const primaryItem = normalizedItems[0];
+  const primaryProduct = productById.get(primaryItem.productId);
+  if (!primaryProduct) {
+    return errorResponse('ไม่พบสินค้าชิ้นแรกที่เลือก', 404, 'PRODUCT_NOT_FOUND');
+  }
+
+  const buildItemDefaults = async (item: CreateOrderItemInput) => {
+    const prod = productById.get(item.productId);
+    if (!prod) throw new Error('PRODUCT_NOT_FOUND');
+
+    const defaultVariant: Record<string, string> = {};
+    const variantDefs = (prod.variants ?? []) as ProductVariantDef[];
+    for (const v of variantDefs) {
+      if (v.default) {
+        defaultVariant[v.key] = v.default;
+      } else if (v.options && v.options.length > 0) {
+        defaultVariant[v.key] = v.options[0].value;
+      }
     }
-  }
 
-  const isUnlimited4x6 =
-    productRes.data.layout_type === FRAME_4X6_LAYOUT_TYPE ||
-    productRes.data.slug === FRAME_4X6_SLUG;
+    const defaultFieldValues: Record<string, string> = {};
+    for (const f of fieldsByProductId.get(prod.id) ?? []) {
+      if (f.default_value) {
+        defaultFieldValues[f.field_key] = f.default_value;
+      }
+    }
 
-  if (isUnlimited4x6 && typeof body.initialFrameCount === 'number' && Number.isFinite(body.initialFrameCount)) {
-    const cleanFrames = Math.min(500, Math.max(2, Math.ceil(body.initialFrameCount / 2) * 2));
-    defaultFieldValues.initial_frame_count = String(cleanFrames);
-    await ensureDynamicSlotsUpTo(auth.supabase, productRes.data.id, cleanFrames);
-  }
+    const isUnlimited4x6 =
+      prod.layout_type === FRAME_4X6_LAYOUT_TYPE || prod.slug === FRAME_4X6_SLUG;
+    if (
+      isUnlimited4x6 &&
+      typeof item.initialFrameCount === 'number' &&
+      Number.isFinite(item.initialFrameCount)
+    ) {
+      const cleanFrames = Math.min(500, Math.max(2, Math.ceil(item.initialFrameCount / 2) * 2));
+      defaultFieldValues.initial_frame_count = String(cleanFrames);
+      await ensureDynamicSlotsUpTo(auth.supabase, prod.id, cleanFrames);
+    }
 
-  const mergedVariant = {
-    ...defaultVariant,
-    ...(body.selectedVariant ?? {}),
+    return {
+      prod,
+      mergedVariant: {
+        ...defaultVariant,
+        ...(item.selectedVariant ?? {}),
+      },
+      defaultFieldValues,
+    };
   };
 
-  const productLayoutConfig = (productRes.data.layout_config ?? {}) as { skuCode?: string };
+  let preparedItems;
+  try {
+    preparedItems = await Promise.all(normalizedItems.map((it) => buildItemDefaults(it)));
+  } catch {
+    return errorResponse('ไม่พบสินค้าบางรายการที่เลือก', 404, 'PRODUCT_NOT_FOUND');
+  }
 
-  const orderCode =
+  const primaryLayoutConfig = (primaryProduct.layout_config ?? {}) as { skuCode?: string };
+  const primaryOrderCode =
     body.orderCode?.trim().toUpperCase() ||
     (await generateNextOrderCode(auth.supabase, {
-      productSlug: productRes.data.slug,
-      customSkuCode: productLayoutConfig.skuCode,
-      frameColor: mergedVariant.frame_color,
+      productSlug: primaryProduct.slug,
+      customSkuCode: primaryLayoutConfig.skuCode,
+      frameColor: preparedItems[0].mergedVariant.frame_color,
       orderDate: body.orderDate,
     }));
 
   const rawToken = generateSecureToken(32);
   const accessTokenHash = await sha256Hex(rawToken);
-  const uploadPath = `/u?order=${encodeURIComponent(orderCode)}&token=${encodeURIComponent(rawToken)}`;
+  const uploadPath = `/u?order=${encodeURIComponent(primaryOrderCode)}&token=${encodeURIComponent(rawToken)}`;
 
-  // รองรับการกำหนดวันที่เปิดงาน (YYYY-MM-DD) โดยใช้คอลัมน์ created_at เดิม
   let createdAtIso: string | undefined;
   if (body.orderDate && /^\d{4}-\d{2}-\d{2}$/.test(body.orderDate.trim())) {
     const todayBkk = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -325,66 +446,120 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const requestedStatus =
     body.initialStatus === PENDING_PAYMENT_STATUS ? PENDING_PAYMENT_STATUS : 'PENDING_UPLOAD';
+  const isBundle = preparedItems.length >= 2;
+  const childCodes = isBundle
+    ? preparedItems.slice(1).map((_, i) => `${primaryOrderCode}-${i + 2}`)
+    : [];
 
-  const insertPayload = {
-    order_code: orderCode,
-    access_token_hash: accessTokenHash,
-    upload_link_path: uploadPath,
-    channel,
-    external_ref: body.externalRef?.trim() || null,
-    customer_name: body.customerName?.trim() || null,
-    product_id: productRes.data.id,
-    selected_variant: {
-      ...defaultVariant,
-      ...(body.selectedVariant ?? {}),
-    },
-    field_values: defaultFieldValues,
-    customer_note: body.customerNote?.trim() || null,
-    status: requestedStatus,
-    ...(createdAtIso ? { created_at: createdAtIso } : {}),
-  };
+  const insertSingleRow = async (
+    code: string,
+    idx: number,
+    prep: (typeof preparedItems)[number],
+    rawItem: CreateOrderItemInput,
+  ) => {
+    const fv: Record<string, string> = {
+      ...prep.defaultFieldValues,
+    };
+    if (isBundle) {
+      fv._bundle_id = primaryOrderCode;
+      fv._bundle_role = idx === 0 ? 'primary' : 'child';
+      fv._bundle_index = String(idx + 1);
+      fv._bundle_total = String(preparedItems.length);
+      if (rawItem.itemLabel?.trim()) {
+        fv._bundle_label = rawItem.itemLabel.trim();
+      }
+      if (idx === 0) {
+        fv._bundle_children = JSON.stringify(childCodes);
+      }
+    }
 
-  let { data: created, error: insertError } = await auth.supabase
-    .from('orders')
-    .insert(insertPayload)
-    .select('*')
-    .single();
+    const rowPayload = {
+      order_code: code,
+      access_token_hash: accessTokenHash,
+      upload_link_path: uploadPath,
+      channel,
+      external_ref: body.externalRef?.trim() || null,
+      customer_name: body.customerName?.trim() || null,
+      product_id: prep.prod.id,
+      selected_variant: prep.mergedVariant,
+      field_values: fv,
+      customer_note: body.customerNote?.trim() || null,
+      status: requestedStatus,
+      ...(createdAtIso ? { created_at: createdAtIso } : {}),
+    };
 
-  // Graceful fallback if DB orders_status_check constraint has not added PENDING_PAYMENT yet
-  if (insertError?.code === '23514' && requestedStatus === PENDING_PAYMENT_STATUS) {
-    const retry = await auth.supabase
+    let { data: created, error: insertError } = await auth.supabase
       .from('orders')
-      .insert({
-        ...insertPayload,
-        status: 'PENDING_UPLOAD',
-        field_values: {
-          ...defaultFieldValues,
-          status_override: PENDING_PAYMENT_STATUS,
-        },
-      })
+      .insert(rowPayload)
       .select('*')
       .single();
-    created = retry.data;
-    insertError = retry.error;
+
+    if (insertError?.code === '23514' && requestedStatus === PENDING_PAYMENT_STATUS) {
+      const retry = await auth.supabase
+        .from('orders')
+        .insert({
+          ...rowPayload,
+          status: 'PENDING_UPLOAD',
+          field_values: {
+            ...fv,
+            status_override: PENDING_PAYMENT_STATUS,
+          },
+        })
+        .select('*')
+        .single();
+      created = retry.data;
+      insertError = retry.error;
+    }
+
+    return { created, insertError };
+  };
+
+  const createdRows = [];
+  for (let i = 0; i < preparedItems.length; i++) {
+    const code = i === 0 ? primaryOrderCode : childCodes[i - 1];
+    const { created, insertError } = await insertSingleRow(
+      code,
+      i,
+      preparedItems[i],
+      normalizedItems[i],
+    );
+    if (insertError || !created) {
+      // Roll back previously inserted rows in this bundle on failure
+      if (createdRows.length > 0) {
+        await auth.supabase
+          .from('orders')
+          .delete()
+          .in(
+            'id',
+            createdRows.map((r) => r.id),
+          );
+      }
+      if (insertError?.code === '23505') {
+        return errorResponse(
+          `รหัสออเดอร์ ${code} มีอยู่ในระบบแล้ว กรุณาใช้รหัสอื่น`,
+          409,
+          'DUPLICATE_ORDER_CODE',
+        );
+      }
+      return errorResponse('ไม่สามารถสร้างออเดอร์ได้', 500, 'DB_ERROR');
+    }
+    createdRows.push(created);
   }
 
-  if (insertError || !created) {
-    if (insertError?.code === '23505') {
-      return errorResponse(
-        `รหัสออเดอร์ ${orderCode} มีอยู่ในระบบแล้ว กรุณาใช้รหัสอื่น`,
-        409,
-        'DUPLICATE_ORDER_CODE',
-      );
-    }
-    return errorResponse('ไม่สามารถสร้างออเดอร์ได้', 500, 'DB_ERROR');
-  }
+  const sanitizedList = createdRows.map((r) =>
+    applyEffectiveStatusToOrder({
+      ...sanitizeOrderForCustomer(r),
+      upload_link_path: uploadPath,
+    }),
+  );
+
+  // Also ensure unused import parseBundleChildren is referenced cleanly if needed
+  void parseBundleChildren;
 
   return jsonResponse(
     {
-      order: applyEffectiveStatusToOrder({
-        ...sanitizeOrderForCustomer(created),
-        upload_link_path: uploadPath,
-      }),
+      order: sanitizedList[0],
+      ...(isBundle ? { bundleOrders: sanitizedList } : {}),
       uploadToken: rawToken,
       uploadPath,
     },

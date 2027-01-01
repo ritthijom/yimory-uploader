@@ -157,6 +157,12 @@ interface FirstYear12mWizardProps {
   /** Preview-sandbox-only upload/delete override (never passed on real /u orders) */
   demoUploadFile?: (slot: ProductSlot, file: File) => Promise<OrderUpload>;
   demoClearAll?: () => Promise<void>;
+  /** When embedded inside a multi-item bundle, hide per-item shipping/submit steps and return to bundle hub */
+  bundleItemMode?: {
+    itemIndex: number;
+    totalItems: number;
+    onFinishItem: () => void;
+  };
 }
 
 export function FirstYear12mWizard({
@@ -189,8 +195,11 @@ export function FirstYear12mWizard({
   onConfirmSubmit,
   demoUploadFile,
   demoClearAll,
+  bundleItemMode,
 }: FirstYear12mWizardProps) {
-  const [step, setStep] = useState<FirstYearStep>(readOnly ? 4 : 1);
+  const [step, setStep] = useState<FirstYearStep>(
+    readOnly && !bundleItemMode ? 4 : 1,
+  );
   const [returnedFromReview, setReturnedFromReview] = useState(false);
 
   // Batch upload & per-slot status tracking
@@ -671,6 +680,10 @@ export function FirstYear12mWizard({
       }, 100);
       return;
     }
+    if (bundleItemMode) {
+      bundleItemMode.onFinishItem();
+      return;
+    }
     goToStep(returnedFromReview ? 4 : 3);
   };
 
@@ -810,7 +823,11 @@ export function FirstYear12mWizard({
           : features.allowText
             ? 'เขียนข้อความหรือปรับตัวเลือกกรอบ (ไม่บังคับ)'
             : 'ปรับตัวเลือกกรอบตามต้องการ',
-        primaryLabel: returnedFromReview ? 'กลับหน้าตรวจสอบ' : 'กรอกที่อยู่',
+        primaryLabel: bundleItemMode
+          ? `เสร็จสิ้นชิ้นที่ ${bundleItemMode.itemIndex}`
+          : returnedFromReview
+            ? 'กลับหน้าตรวจสอบ'
+            : 'กรอกที่อยู่',
         primaryTone: 'coral' as const,
         disabled: false,
         onPrimary: handleNextFromStep2,
@@ -845,12 +862,13 @@ export function FirstYear12mWizard({
     };
   })();
 
-  const stepsMeta: { num: FirstYearStep; label: string; done: boolean }[] = [
+  const allStepsMeta: { num: FirstYearStep; label: string; done: boolean }[] = [
     { num: 1, label: 'เลือกรูป', done: isStep1Done && step !== 1 },
     { num: 2, label: 'แต่งกรอบ', done: isStep2Done && step > 2 },
     { num: 3, label: 'จัดส่ง', done: isStep3Done && step > 3 },
     { num: 4, label: 'ตรวจสอบ', done: readOnly },
   ];
+  const stepsMeta = bundleItemMode ? allStepsMeta.slice(0, 2) : allStepsMeta;
 
   const renderFramePreview = (opts?: { compact?: boolean }) => (
     <div className="relative">
@@ -899,7 +917,7 @@ export function FirstYear12mWizard({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-[#302D2B]">
-              ขั้นที่ {step} จาก 4 · {stepsMeta[step - 1].label}
+              ขั้นที่ {step} จาก {stepsMeta.length} · {stepsMeta[step - 1]?.label}
             </span>
           </div>
 
@@ -931,7 +949,10 @@ export function FirstYear12mWizard({
           ) : null}
         </div>
 
-        <nav aria-label="ขั้นตอนการส่งรูปกรอบ 12 เดือน" className="grid grid-cols-4 gap-1.5">
+        <nav
+          aria-label="ขั้นตอนการส่งรูปกรอบ"
+          className={`grid gap-1.5 ${bundleItemMode ? 'grid-cols-2' : 'grid-cols-4'}`}
+        >
           {stepsMeta.map((s) => {
             const isCurrent = step === s.num;
             return (
@@ -1917,7 +1938,13 @@ export function FirstYear12mWizard({
                   onClick={handleNextFromStep2}
                   className="inline-flex min-h-[46px] items-center gap-2 rounded-full bg-[#C65137] px-6 text-sm font-semibold text-white shadow-sm hover:bg-[#AE422A]"
                 >
-                  <span>{returnedFromReview ? 'กลับหน้าตรวจสอบ' : 'ถัดไป: กรอกที่อยู่'}</span>
+                  <span>
+                    {bundleItemMode
+                      ? `เสร็จสิ้นชิ้นที่ ${bundleItemMode.itemIndex} · กลับหน้ารวม`
+                      : returnedFromReview
+                        ? 'กลับหน้าตรวจสอบ'
+                        : 'ถัดไป: กรอกที่อยู่'}
+                  </span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>

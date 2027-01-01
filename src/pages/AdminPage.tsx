@@ -20,6 +20,7 @@ import {
   Search,
   SlidersHorizontal,
   Stamp,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ import {
   fetchAdminOrders,
   fetchAdminProducts,
   patchAdminOrder,
+  type CreateAdminOrderItemInput,
 } from '../lib/api';
 import { exportOrderAsZip } from '../lib/imageUtils';
 import {
@@ -136,16 +138,62 @@ function appendOpenExternalParam(urlStr: string): string {
   }
 }
 
+interface CreateOrderItemDraft {
+  id: string;
+  productId: string;
+  itemLabel: string;
+  initialFrameCount: number;
+  preselectVariants: boolean;
+  selectedVariant: Record<string, string>;
+}
+
+function makeCreateItemDraft(productId: string): CreateOrderItemDraft {
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    productId,
+    itemLabel: '',
+    initialFrameCount: 2,
+    preselectVariants: false,
+    selectedVariant: {},
+  };
+}
+
 function buildCustomerInviteMessage(
   orderCode: string,
   fullUrl: string,
   customerName?: string | null,
-  options?: { productName?: string | null; frameCount?: number | null },
+  options?: {
+    productName?: string | null;
+    frameCount?: number | null;
+    bundleItems?: Array<{
+      productName: string;
+      itemLabel?: string | null;
+      frameCount?: number | null;
+    }>;
+  },
 ): string {
   const linkWithExternal = appendOpenExternalParam(fullUrl);
   const greeting = customerName?.trim()
     ? `สวัสดีค่ะ คุณ ${customerName.trim()} 💛 ขอบคุณที่สั่งทำกรอบรูปกับ YIMORY นะคะ`
     : 'สวัสดีค่ะ 💛 ขอบคุณที่สั่งทำกรอบรูปกับ YIMORY นะคะ';
+
+  if (options?.bundleItems && options.bundleItems.length >= 2) {
+    const itemLines = options.bundleItems.map((it, idx) => {
+      const labelPart = it.itemLabel?.trim() ? ` (${it.itemLabel.trim()})` : '';
+      const framePart = it.frameCount && it.frameCount >= 2 ? ` · ${it.frameCount} กรอบ` : '';
+      return `${idx + 1}. ${it.productName}${labelPart}${framePart}`;
+    });
+    return [
+      greeting,
+      `ออเดอร์ ${orderCode} (รวม ${options.bundleItems.length} ชิ้นงานในลิงก์เดียว):`,
+      ...itemLines,
+      '',
+      'กดลิงก์ด้านล่างเพื่อส่งรูปแยกทีละชิ้น และกรอกที่อยู่จัดส่งครั้งเดียวได้เลยนะคะ 📸🖼️',
+      `👇 ${linkWithExternal}`,
+      '',
+      'หากติดขัดตรงไหน ทักหาแอดมินได้เลยนะคะ 🫶',
+    ].join('\n');
+  }
 
   if (options?.frameCount && options.frameCount >= 2) {
     const productLine = `${options.productName || 'กรอบขาว 4×6 นิ้ว'} จำนวน ${options.frameCount} กรอบ · ออเดอร์ ${orderCode}`;
@@ -203,6 +251,20 @@ function buildPreviewOrderCodePrefix(
 }
 
 function formatPhotoProgress(order: AdminOrderListItem): { text: string; isComplete: boolean } {
+  const isBundle = (order.bundle_items?.length ?? 0) >= 2;
+  if (isBundle) {
+    const hasUnlimited = order.bundle_items!.some((b) => b.layout_type === 'unlimited_pairs');
+    if (hasUnlimited || order.total_slots <= 0) {
+      return {
+        text: `${order.upload_count} รูป`,
+        isComplete: order.status === 'SUBMITTED' || order.upload_count > 0,
+      };
+    }
+    return {
+      text: `${order.upload_count}/${order.total_slots}`,
+      isComplete: order.upload_count >= order.total_slots,
+    };
+  }
   if (isUnlimitedPairProduct(order.products)) {
     return {
       text: `${order.upload_count} รูป`,
@@ -258,24 +320,28 @@ export function AdminPage() {
   const [showVariantsModal, setShowVariantsModal] = useState(false);
   const [showWatermarkModal, setShowWatermarkModal] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [newProductId, setNewProductId] = useState('');
+  const [createItems, setCreateItems] = useState<CreateOrderItemDraft[]>(() => [
+    makeCreateItemDraft(''),
+  ]);
   const [newChannel, setNewChannel] = useState<OrderChannel>('FB');
   const [newOrderDate, setNewOrderDate] = useState<string>(() => getTodayDateString());
   const [newOrderCode, setNewOrderCode] = useState('');
   const [newCustomerName, setNewCustomerName] = useState('');
   const [newExternalRef, setNewExternalRef] = useState('');
   const [newCustomerNote, setNewCustomerNote] = useState('');
-  const [newInitialFrameCount, setNewInitialFrameCount] = useState<number>(2);
   const [newInitialStatus, setNewInitialStatus] = useState<'PENDING_UPLOAD' | 'PENDING_PAYMENT'>(
     'PENDING_UPLOAD',
   );
-  const [preselectVariants, setPreselectVariants] = useState(false);
-  const [newSelectedVariant, setNewSelectedVariant] = useState<Record<string, string>>({});
   const [createdLink, setCreatedLink] = useState<{
     orderCode: string;
     customerName?: string | null;
     productName?: string | null;
     frameCount?: number | null;
+    bundleItems?: Array<{
+      productName: string;
+      itemLabel?: string | null;
+      frameCount?: number | null;
+    }>;
     fullUrl: string;
   } | null>(null);
   const [copiedNewLink, setCopiedNewLink] = useState(false);
@@ -379,15 +445,20 @@ export function AdminPage() {
           : localSubCount,
       );
       setProducts(productsRes.products);
-      if (productsRes.products.length > 0 && !newProductId) {
-        setNewProductId(productsRes.products[0].id);
+      if (productsRes.products.length > 0) {
+        const defaultId = productsRes.products[0].id;
+        setCreateItems((prev) =>
+          prev.length === 0
+            ? [makeCreateItemDraft(defaultId)]
+            : prev.map((it) => (it.productId ? it : { ...it, productId: defaultId })),
+        );
       }
     } catch (err) {
       setDashboardError(err instanceof Error ? err.message : 'โหลดข้อมูลหลังบ้านไม่สำเร็จ');
     } finally {
       setLoadingOrders(false);
     }
-  }, [session?.access_token, newProductId]);
+  }, [session?.access_token]);
 
   useEffect(() => {
     if (session?.access_token) {
@@ -424,40 +495,73 @@ export function AdminPage() {
     setAdminEmail(null);
   };
 
-  const selectedCreateProduct = products.find((p) => p.id === newProductId) ?? null;
+  const firstCreateItem = createItems[0] ?? null;
+  const primaryCreateProduct =
+    products.find((p) => p.id === firstCreateItem?.productId) ?? products[0] ?? null;
 
-  useEffect(() => {
-    if (!selectedCreateProduct) return;
-    setNewSelectedVariant({});
-  }, [selectedCreateProduct?.id]);
+  const updateCreateItem = (
+    itemId: string,
+    updater: (cur: CreateOrderItemDraft) => CreateOrderItemDraft,
+  ) => {
+    setCreateItems((prev) => prev.map((it) => (it.id === itemId ? updater(it) : it)));
+  };
+
+  const handleAddCreateItem = () => {
+    const defaultId = products[0]?.id ?? firstCreateItem?.productId ?? '';
+    setCreateItems((prev) => [...prev, makeCreateItemDraft(defaultId)]);
+  };
+
+  const handleRemoveCreateItem = (itemId: string) => {
+    setCreateItems((prev) => (prev.length <= 1 ? prev : prev.filter((it) => it.id !== itemId)));
+  };
+
+  const buildItemVariantPayload = (item: CreateOrderItemDraft): Record<string, string> | undefined => {
+    const chosenEntries = Object.entries(item.selectedVariant).filter(
+      ([k, v]) => !k.startsWith('_') && Boolean(v),
+    );
+    if (!item.preselectVariants || chosenEntries.length === 0) return undefined;
+    return {
+      ...Object.fromEntries(chosenEntries),
+      _locked_keys: chosenEntries.map(([k]) => k).join(','),
+    };
+  };
 
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!session?.access_token || !newProductId || creating) return;
+    const validItems = createItems.filter((it) => Boolean(it.productId));
+    if (!session?.access_token || validItems.length === 0 || creating) return;
     setCreating(true);
     setDashboardError(null);
     try {
-      const chosenEntries = Object.entries(newSelectedVariant).filter(
-        ([k, v]) => !k.startsWith('_') && Boolean(v),
-      );
-      const selectedVariantPayload =
-        preselectVariants && chosenEntries.length > 0
-          ? {
-              ...Object.fromEntries(chosenEntries),
-              _locked_keys: chosenEntries.map(([k]) => k).join(','),
-            }
+      const firstItem = validItems[0];
+      const firstProd = products.find((p) => p.id === firstItem.productId) ?? null;
+
+      const itemsPayload: CreateAdminOrderItemInput[] | undefined =
+        validItems.length >= 2
+          ? validItems.map((it) => {
+              const p = products.find((prod) => prod.id === it.productId) ?? null;
+              return {
+                productId: it.productId,
+                itemLabel: it.itemLabel.trim() || undefined,
+                selectedVariant: buildItemVariantPayload(it),
+                initialFrameCount: isUnlimitedPairProduct(p)
+                  ? Math.max(2, Math.ceil((it.initialFrameCount || 2) / 2) * 2)
+                  : undefined,
+              };
+            })
           : undefined;
 
       const res = await createAdminOrder(session.access_token, {
-        productId: newProductId,
+        productId: firstItem.productId,
+        items: itemsPayload,
         channel: newChannel,
         orderDate: newOrderDate || undefined,
         orderCode: newOrderCode.trim() || undefined,
         customerName: newCustomerName.trim() || undefined,
         externalRef: newExternalRef.trim() || undefined,
-        selectedVariant: selectedVariantPayload,
-        initialFrameCount: isUnlimitedPairProduct(selectedCreateProduct)
-          ? Math.max(2, Math.ceil(newInitialFrameCount / 2) * 2)
+        selectedVariant: buildItemVariantPayload(firstItem),
+        initialFrameCount: isUnlimitedPairProduct(firstProd)
+          ? Math.max(2, Math.ceil((firstItem.initialFrameCount || 2) / 2) * 2)
           : undefined,
         initialStatus: newInitialStatus,
         customerNote: newCustomerNote.trim() || undefined,
@@ -466,14 +570,30 @@ export function AdminPage() {
       const fullUrl = `${window.location.origin}${res.uploadPath}`;
       saveCachedLink(res.order.order_code, res.uploadPath);
       setCachedLinks((prev) => ({ ...prev, [res.order.order_code]: res.uploadPath }));
-      const createdFrameCount = isUnlimitedPairProduct(selectedCreateProduct)
-        ? Math.max(2, Math.ceil(newInitialFrameCount / 2) * 2)
-        : null;
+      const createdFrameCount =
+        validItems.length === 1 && isUnlimitedPairProduct(firstProd)
+          ? Math.max(2, Math.ceil((firstItem.initialFrameCount || 2) / 2) * 2)
+          : null;
+      const bundleSummaries =
+        validItems.length >= 2
+          ? validItems.map((it) => {
+              const p = products.find((prod) => prod.id === it.productId) ?? null;
+              return {
+                productName: p?.name ?? 'กรอบรูปสั่งทำ',
+                itemLabel: it.itemLabel.trim() || null,
+                frameCount: isUnlimitedPairProduct(p)
+                  ? Math.max(2, Math.ceil((it.initialFrameCount || 2) / 2) * 2)
+                  : null,
+              };
+            })
+          : undefined;
+
       setCreatedLink({
         orderCode: res.order.order_code,
         customerName: res.order.customer_name,
-        productName: selectedCreateProduct?.name ?? null,
+        productName: firstProd?.name ?? null,
         frameCount: createdFrameCount,
+        bundleItems: bundleSummaries,
         fullUrl,
       });
       setNewOrderCode('');
@@ -481,9 +601,8 @@ export function AdminPage() {
       setNewCustomerName('');
       setNewExternalRef('');
       setNewCustomerNote('');
-      setNewInitialFrameCount(2);
       setNewInitialStatus('PENDING_UPLOAD');
-      setPreselectVariants(false);
+      setCreateItems([makeCreateItemDraft(products[0]?.id ?? firstItem.productId)]);
       await loadDashboardData();
       setShowCreateModal(false);
     } catch (err) {
@@ -502,6 +621,7 @@ export function AdminPage() {
       {
         productName: createdLink.productName,
         frameCount: createdLink.frameCount,
+        bundleItems: createdLink.bundleItems,
       },
     );
     try {
@@ -519,13 +639,22 @@ export function AdminPage() {
     const fullUrl = path.startsWith('http') ? path : `${window.location.origin}${path}`;
     const is4x6 = isUnlimitedPairProduct(order.products);
     const parsedFrames = parseInt(order.field_values?.initial_frame_count ?? '', 10);
+    const bundleItems =
+      order.bundle_items && order.bundle_items.length >= 2
+        ? order.bundle_items.map((b) => ({
+            productName: b.product_name,
+            itemLabel: b.item_label,
+          }))
+        : undefined;
     const message = buildCustomerInviteMessage(order.order_code, fullUrl, order.customer_name, {
       productName: order.products?.name ?? null,
-      frameCount: is4x6
-        ? Number.isFinite(parsedFrames) && parsedFrames >= 2
-          ? parsedFrames
-          : 2
-        : null,
+      frameCount:
+        !bundleItems && is4x6
+          ? Number.isFinite(parsedFrames) && parsedFrames >= 2
+            ? parsedFrames
+            : 2
+          : null,
+      bundleItems,
     });
     try {
       await navigator.clipboard.writeText(message);
@@ -622,8 +751,10 @@ export function AdminPage() {
       if (channelFilter !== 'ALL' && normalizeChannel(order.channel) !== channelFilter) {
         return false;
       }
-      if (productFilter !== 'ALL' && order.product_id !== productFilter) {
-        return false;
+      if (productFilter !== 'ALL') {
+        const directMatch = order.product_id === productFilter;
+        const bundleMatch = (order.bundle_items ?? []).some((b) => b.product_id === productFilter);
+        if (!directMatch && !bundleMatch) return false;
       }
       if (q) {
         const haystacks = [
@@ -633,6 +764,11 @@ export function AdminPage() {
           order.products?.name ?? '',
           order.field_values?.shipping_name ?? '',
           order.field_values?.shipping_phone ?? '',
+          ...(order.bundle_items ?? []).flatMap((b) => [
+            b.product_name ?? '',
+            b.item_label ?? '',
+            b.order_code ?? '',
+          ]),
         ];
         const matched = haystacks.some((h) => h.toLowerCase().includes(q));
         if (!matched) return false;
@@ -791,7 +927,9 @@ export function AdminPage() {
           p.name.toLowerCase().includes(prefill.productName!.toLowerCase()) ||
           prefill.productName!.toLowerCase().includes(p.name.toLowerCase()),
       );
-      if (matched) setNewProductId(matched.id);
+      if (matched) {
+        setCreateItems([makeCreateItemDraft(matched.id)]);
+      }
     }
     setActiveTab('orders');
     setShowCreateModal(true);
@@ -1387,10 +1525,17 @@ export function AdminPage() {
                           {order.customer_name || 'ไม่ระบุชื่อลูกค้า'}
                         </p>
 
-                        {/* Line 2: Short product name */}
-                        <p className="mt-0.5 truncate text-[13.5px] font-medium leading-snug text-[#5A544F]">
-                          {shortProduct}
-                        </p>
+                        {/* Line 2: Short product name (+ bundle count badge if 2+ items) */}
+                        <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
+                          <p className="truncate text-[13.5px] font-medium leading-snug text-[#5A544F]">
+                            {shortProduct}
+                          </p>
+                          {(order.bundle_items?.length ?? 0) >= 2 && (
+                            <span className="shrink-0 rounded-full bg-[#FDF6F4] px-2 py-0.5 text-[10.5px] font-bold text-[#C65137] ring-1 ring-[#C65137]/25">
+                              +{order.bundle_items!.length - 1} ชิ้น
+                            </span>
+                          )}
+                        </div>
 
                         {/* Line 3: Order code · Channel · Date (hidden in compact view; date hides first on narrow <390px) */}
                         {!compactView && (
@@ -1505,18 +1650,34 @@ export function AdminPage() {
 
                             {/* สินค้า */}
                             <td className="px-4 py-3.5">
-                              <p className="max-w-[220px] truncate font-medium text-[#302D2B]">
-                                {getShortProductName(order.products?.name)}
-                              </p>
-                              {Object.entries(order.selected_variant ?? {}).filter(
-                                ([k]) => !k.startsWith('_'),
-                              ).length > 0 && (
-                                <p className="mt-0.5 max-w-[220px] truncate text-xs text-[#78726D]">
-                                  {Object.entries(order.selected_variant ?? {})
-                                    .filter(([k]) => !k.startsWith('_'))
-                                    .map(([, v]) => v)
+                              <div className="flex items-center gap-1.5">
+                                <p className="max-w-[200px] truncate font-medium text-[#302D2B]">
+                                  {getShortProductName(order.products?.name)}
+                                </p>
+                                {(order.bundle_items?.length ?? 0) >= 2 && (
+                                  <span className="shrink-0 rounded-full bg-[#FDF6F4] px-2 py-0.5 text-[11px] font-bold text-[#C65137] ring-1 ring-[#C65137]/25">
+                                    รวม {order.bundle_items!.length} ชิ้น
+                                  </span>
+                                )}
+                              </div>
+                              {(order.bundle_items?.length ?? 0) >= 2 ? (
+                                <p className="mt-0.5 max-w-[240px] truncate text-xs text-[#78726D]">
+                                  {order.bundle_items!
+                                    .slice(1)
+                                    .map((b) => `+ ${b.item_label || getShortProductName(b.product_name)}`)
                                     .join(' · ')}
                                 </p>
+                              ) : (
+                                Object.entries(order.selected_variant ?? {}).filter(
+                                  ([k]) => !k.startsWith('_'),
+                                ).length > 0 && (
+                                  <p className="mt-0.5 max-w-[220px] truncate text-xs text-[#78726D]">
+                                    {Object.entries(order.selected_variant ?? {})
+                                      .filter(([k]) => !k.startsWith('_'))
+                                      .map(([, v]) => v)
+                                      .join(' · ')}
+                                  </p>
+                                )
                               )}
                             </td>
 
@@ -1868,7 +2029,11 @@ export function AdminPage() {
           }}
           onCreated={(createdProduct) => {
             setProducts((prev) => [...prev, createdProduct]);
-            setNewProductId(createdProduct.id);
+            setCreateItems((prev) =>
+              prev.length === 0
+                ? [makeCreateItemDraft(createdProduct.id)]
+                : prev.map((it, i) => (i === 0 ? { ...it, productId: createdProduct.id } : it)),
+            );
           }}
         />
       )}
@@ -1895,10 +2060,11 @@ export function AdminPage() {
             </div>
 
             <form onSubmit={handleCreateOrder} className="space-y-4">
-              <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-[#302D2B]">
-                    สินค้า (Template)
+              {/* Items Builder (supports 1 item OR 2+ items in 1 link) */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-[#302D2B]">
+                    รายการชิ้นงานในออเดอร์ ({createItems.length} ชิ้น)
                   </label>
                   <button
                     type="button"
@@ -1911,17 +2077,262 @@ export function AdminPage() {
                     + เพิ่มสินค้า / แก้ราคา
                   </button>
                 </div>
-                <WarmSelect
-                  value={newProductId}
-                  onChange={(val) => setNewProductId(val)}
-                  title="เลือกสินค้าสำหรับเปิดออเดอร์"
-                  placeholder="เลือกสินค้า..."
-                  options={products.map((p) => ({
-                    value: p.id,
-                    label: p.name,
-                    badge: `฿${resolveProductBasePrice(p).toLocaleString('th-TH')}`,
-                  }))}
-                />
+
+                {createItems.map((item, idx) => {
+                  const itemProduct = products.find((p) => p.id === item.productId) ?? null;
+                  const isUnlim = isUnlimitedPairProduct(itemProduct);
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`space-y-3 rounded-2xl border p-3.5 ${
+                        createItems.length > 1
+                          ? 'border-[#E6DDD6] bg-[#FAF9F7]'
+                          : 'border-[#EAE8E5] bg-white'
+                      }`}
+                    >
+                      {createItems.length > 1 && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="rounded-full bg-[#302D2B] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                            ชิ้นที่ {idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCreateItem(item.id)}
+                            className="inline-flex min-h-[32px] items-center gap-1 rounded-full px-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            ลบชิ้นนี้
+                          </button>
+                        </div>
+                      )}
+
+                      <WarmSelect
+                        value={item.productId}
+                        onChange={(val) =>
+                          updateCreateItem(item.id, (cur) => ({
+                            ...cur,
+                            productId: val,
+                            selectedVariant: {},
+                            preselectVariants: false,
+                          }))
+                        }
+                        title={`เลือกสินค้าชิ้นที่ ${idx + 1}`}
+                        placeholder="เลือกสินค้า..."
+                        options={products.map((p) => ({
+                          value: p.id,
+                          label: p.name,
+                          badge: `฿${resolveProductBasePrice(p).toLocaleString('th-TH')}`,
+                        }))}
+                      />
+
+                      {createItems.length > 1 && (
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-[#78726D]">
+                            ป้ายกำกับชิ้นงาน (ไม่บังคับ)
+                          </label>
+                          <input
+                            type="text"
+                            value={item.itemLabel}
+                            onChange={(e) =>
+                              updateCreateItem(item.id, (cur) => ({
+                                ...cur,
+                                itemLabel: e.target.value,
+                              }))
+                            }
+                            placeholder="เช่น น้องคนโต / ของขวัญวันแม่ / สีขาว"
+                            className="input-minimal bg-white py-2 text-xs"
+                          />
+                        </div>
+                      )}
+
+                      {/* Initial Frame Count Picker (4×6 unlimited pairs) */}
+                      {isUnlim && (
+                        <div className="rounded-xl border border-[#C65137]/30 bg-[#FDF6F4] p-3 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <p className="text-xs font-bold text-[#302D2B]">
+                                จำนวนกรอบตั้งต้นที่ลูกค้าสั่ง
+                              </p>
+                              <p className="text-[11px] text-[#78726D]">
+                                ลูกค้าเพิ่ม/ลดจำนวนกรอบเองได้ภายหลัง
+                              </p>
+                            </div>
+                            <span className="shrink-0 rounded-full bg-white px-2.5 py-0.5 text-xs font-bold text-[#C65137] shadow-sm tabular-nums">
+                              ฿
+                              {calculateFrame4x6Summary(
+                                item.initialFrameCount,
+                                itemProduct,
+                              ).promoPrice.toLocaleString('th-TH')}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1.5">
+                            {[2, 4, 6, 8, 10, 12, 20].map((cnt) => {
+                              const active = item.initialFrameCount === cnt;
+                              const price = calculateFrame4x6Summary(cnt, itemProduct).promoPrice;
+                              return (
+                                <button
+                                  key={cnt}
+                                  type="button"
+                                  onClick={() =>
+                                    updateCreateItem(item.id, (cur) => ({
+                                      ...cur,
+                                      initialFrameCount: cnt,
+                                    }))
+                                  }
+                                  className={`min-h-[34px] rounded-full border px-2.5 text-[11px] font-semibold transition active:scale-95 ${
+                                    active
+                                      ? 'border-[#C65137] bg-[#C65137] text-white'
+                                      : 'border-[#EAE8E5] bg-white text-[#302D2B] hover:border-[#C65137]/60'
+                                  }`}
+                                >
+                                  {cnt} กรอบ (฿{price.toLocaleString('th-TH')})
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <label className="text-[11px] font-medium text-[#78726D]">
+                              ระบุจำนวนกรอบเอง (เป็นคู่):
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              pattern="[0-9]*"
+                              value={item.initialFrameCount === 0 ? '' : String(item.initialFrameCount)}
+                              onChange={(e) => {
+                                const digits = e.target.value.replace(/\D/g, '');
+                                updateCreateItem(item.id, (cur) => ({
+                                  ...cur,
+                                  initialFrameCount: digits ? parseInt(digits, 10) : 0,
+                                }));
+                              }}
+                              onBlur={() => {
+                                updateCreateItem(item.id, (cur) => ({
+                                  ...cur,
+                                  initialFrameCount: Math.min(
+                                    500,
+                                    Math.max(2, Math.ceil((cur.initialFrameCount || 2) / 2) * 2),
+                                  ),
+                                }));
+                              }}
+                              className="input-minimal w-20 bg-white py-1 text-center text-xs font-semibold tabular-nums"
+                            />
+                            <span className="text-[11px] text-[#78726D]">กรอบ</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Optional Pre-select Variants per item */}
+                      {itemProduct && (itemProduct.variants ?? []).length > 0 && (
+                        <div className="rounded-xl border border-[#EAE8E5] bg-white p-3">
+                          <label className="flex cursor-pointer items-start gap-2">
+                            <input
+                              type="checkbox"
+                              checked={item.preselectVariants}
+                              onChange={(e) =>
+                                updateCreateItem(item.id, (cur) => ({
+                                  ...cur,
+                                  preselectVariants: e.target.checked,
+                                }))
+                              }
+                              className="mt-0.5 h-4 w-4 rounded border-[#EAE8E5] accent-[#C65137]"
+                            />
+                            <div>
+                              <p className="text-xs font-semibold text-[#302D2B]">
+                                เลือกตัวเลือกกรอบล่วงหน้า (ตามที่ตกลงในแชท)
+                              </p>
+                              <p className="text-[11px] text-[#78726D]">
+                                หัวข้อที่ไม่กดเลือก ลูกค้าจะเป็นคนเลือกเอง
+                              </p>
+                            </div>
+                          </label>
+
+                          {item.preselectVariants && (
+                            <div className="mt-3 space-y-2.5 border-t border-[#EAE8E5] pt-3">
+                              {itemProduct.variants.map((variant) => {
+                                const chosenValue = item.selectedVariant[variant.key] ?? '';
+                                return (
+                                  <div key={variant.key}>
+                                    <div className="mb-1 flex items-center justify-between gap-2">
+                                      <label className="text-[11px] font-semibold text-[#302D2B]">
+                                        {variant.label}
+                                      </label>
+                                      <span
+                                        className={`text-[10px] font-medium ${
+                                          chosenValue ? 'text-[#146145]' : 'text-[#78726D]'
+                                        }`}
+                                      >
+                                        {chosenValue ? 'แอดมินเลือกให้แล้ว' : 'ลูกค้าเลือกเอง'}
+                                      </span>
+                                    </div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateCreateItem(item.id, (cur) => {
+                                            const next = { ...cur.selectedVariant };
+                                            delete next[variant.key];
+                                            return { ...cur, selectedVariant: next };
+                                          })
+                                        }
+                                        className={`min-h-[34px] rounded-full border px-2.5 text-[11px] font-medium transition ${
+                                          !chosenValue
+                                            ? 'border-[#302D2B] bg-[#302D2B] text-white'
+                                            : 'border-[#EAE8E5] bg-white text-[#78726D]'
+                                        }`}
+                                      >
+                                        ลูกค้าเลือกเอง
+                                      </button>
+                                      {variant.options.map((opt) => {
+                                        const active = chosenValue === opt.value;
+                                        return (
+                                          <button
+                                            key={opt.value}
+                                            type="button"
+                                            onClick={() =>
+                                              updateCreateItem(item.id, (cur) => {
+                                                const next = { ...cur.selectedVariant };
+                                                if (next[variant.key] === opt.value) {
+                                                  delete next[variant.key];
+                                                } else {
+                                                  next[variant.key] = opt.value;
+                                                }
+                                                return { ...cur, selectedVariant: next };
+                                              })
+                                            }
+                                            className={`min-h-[34px] rounded-full border px-3 text-[11px] font-medium transition ${
+                                              active
+                                                ? 'border-[#C65137] bg-[#C65137] text-white'
+                                                : 'border-[#EAE8E5] bg-white text-[#302D2B]'
+                                            }`}
+                                          >
+                                            {opt.label}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={handleAddCreateItem}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#C65137]/55 bg-[#FDF6F4]/70 px-4 text-xs font-bold text-[#C65137] transition hover:bg-[#FDF6F4] active:scale-[0.99]"
+                >
+                  <Plus className="h-4 w-4" />
+                  เพิ่มชิ้นงานอีกแบบในออเดอร์นี้ (ลูกค้าใช้ลิงก์เดียว)
+                </button>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1948,9 +2359,11 @@ export function AdminPage() {
                     value={newOrderCode}
                     onChange={(e) => setNewOrderCode(e.target.value)}
                     placeholder={`เช่น ${buildPreviewOrderCodePrefix(
-                      selectedCreateProduct,
+                      primaryCreateProduct,
                       newOrderDate,
-                      preselectVariants ? newSelectedVariant.frame_color : undefined,
+                      firstCreateItem?.preselectVariants
+                        ? firstCreateItem.selectedVariant.frame_color
+                        : undefined,
                     )}`}
                     className="input-minimal font-mono text-sm"
                   />
@@ -2026,164 +2439,6 @@ export function AdminPage() {
                 />
               </div>
 
-              {/* Initial Frame Count Picker (4×6 unlimited pairs) */}
-              {isUnlimitedPairProduct(selectedCreateProduct) && (
-                <div className="rounded-2xl border border-[#C65137]/30 bg-[#FDF6F4] p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-bold text-[#302D2B]">
-                        จำนวนกรอบตั้งต้นที่ลูกค้าสั่ง
-                      </p>
-                      <p className="text-xs text-[#78726D]">
-                        เปิดหน้ามาจะได้จำนวนช่องนี้ทันที (ลูกค้าเพิ่ม/ลดเองได้ภายหลัง)
-                      </p>
-                    </div>
-                    <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-bold text-[#C65137] shadow-sm tabular-nums">
-                      ฿
-                      {calculateFrame4x6Summary(
-                        newInitialFrameCount,
-                        selectedCreateProduct,
-                      ).promoPrice.toLocaleString('th-TH')}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5">
-                    {[2, 4, 6, 8, 10, 12, 20].map((cnt) => {
-                      const active = newInitialFrameCount === cnt;
-                      const price = calculateFrame4x6Summary(cnt, selectedCreateProduct).promoPrice;
-                      return (
-                        <button
-                          key={cnt}
-                          type="button"
-                          onClick={() => setNewInitialFrameCount(cnt)}
-                          className={`min-h-[38px] rounded-full border px-3 text-xs font-semibold transition active:scale-95 ${
-                            active
-                              ? 'border-[#C65137] bg-[#C65137] text-white'
-                              : 'border-[#EAE8E5] bg-white text-[#302D2B] hover:border-[#C65137]/60'
-                          }`}
-                        >
-                          {cnt} กรอบ (฿{price.toLocaleString('th-TH')})
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <label className="text-xs font-medium text-[#78726D]">
-                      หรือระบุจำนวนกรอบเอง (เป็นคู่):
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      value={newInitialFrameCount === 0 ? '' : String(newInitialFrameCount)}
-                      onChange={(e) => {
-                        const digits = e.target.value.replace(/\D/g, '');
-                        setNewInitialFrameCount(digits ? parseInt(digits, 10) : 0);
-                      }}
-                      onBlur={() => {
-                        setNewInitialFrameCount((cur) =>
-                          Math.min(500, Math.max(2, Math.ceil((cur || 2) / 2) * 2)),
-                        );
-                      }}
-                      className="input-minimal w-24 bg-white py-1.5 text-center text-sm font-semibold tabular-nums"
-                    />
-                    <span className="text-xs text-[#78726D]">กรอบ</span>
-                  </div>
-                </div>
-              )}
-
-              {/* Optional Pre-select Variants */}
-              {selectedCreateProduct && (selectedCreateProduct.variants ?? []).length > 0 && (
-                <div className="rounded-2xl border border-[#EAE8E5] bg-[#FAF9F7] p-4">
-                  <label className="flex cursor-pointer items-start gap-2.5">
-                    <input
-                      type="checkbox"
-                      checked={preselectVariants}
-                      onChange={(e) => setPreselectVariants(e.target.checked)}
-                      className="mt-1 h-4 w-4 rounded border-[#EAE8E5] accent-[#C65137]"
-                    />
-                    <div>
-                      <p className="text-sm font-semibold text-[#302D2B]">
-                        เลือกตัวเลือกกรอบให้ลูกค้าล่วงหน้า (ตามที่ตกลงในแชท)
-                      </p>
-                      <p className="text-xs text-[#78726D]">
-                        หัวข้อไหนที่ไม่กดเลือก ลูกค้าจะเป็นคนเลือกเอง
-                      </p>
-                    </div>
-                  </label>
-
-                  {preselectVariants && (
-                    <div className="mt-4 space-y-3 border-t border-[#EAE8E5] pt-3.5">
-                      {selectedCreateProduct.variants.map((variant) => {
-                        const chosenValue = newSelectedVariant[variant.key] ?? '';
-                        return (
-                          <div key={variant.key}>
-                            <div className="mb-1.5 flex items-center justify-between gap-2">
-                              <label className="text-xs font-semibold text-[#302D2B]">
-                                {variant.label}
-                              </label>
-                              <span
-                                className={`text-[11px] font-medium ${
-                                  chosenValue ? 'text-[#146145]' : 'text-[#78726D]'
-                                }`}
-                              >
-                                {chosenValue ? 'แอดมินเลือกให้แล้ว' : 'ลูกค้าเลือกเอง'}
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setNewSelectedVariant((prev) => {
-                                    const next = { ...prev };
-                                    delete next[variant.key];
-                                    return next;
-                                  })
-                                }
-                                className={`min-h-[38px] rounded-full border px-3 text-xs font-medium transition ${
-                                  !chosenValue
-                                    ? 'border-[#302D2B] bg-[#302D2B] text-white'
-                                    : 'border-[#EAE8E5] bg-white text-[#78726D]'
-                                }`}
-                              >
-                                ลูกค้าเลือกเอง
-                              </button>
-                              {variant.options.map((opt) => {
-                                const active = chosenValue === opt.value;
-                                return (
-                                  <button
-                                    key={opt.value}
-                                    type="button"
-                                    onClick={() =>
-                                      setNewSelectedVariant((prev) => {
-                                        if (prev[variant.key] === opt.value) {
-                                          const next = { ...prev };
-                                          delete next[variant.key];
-                                          return next;
-                                        }
-                                        return { ...prev, [variant.key]: opt.value };
-                                      })
-                                    }
-                                    className={`min-h-[38px] rounded-full border px-3.5 text-xs font-medium transition ${
-                                      active
-                                        ? 'border-[#C65137] bg-[#C65137] text-white'
-                                        : 'border-[#EAE8E5] bg-white text-[#302D2B]'
-                                    }`}
-                                  >
-                                    {opt.label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
               <div>
                 <label className="mb-1.5 block text-sm font-semibold text-[#302D2B]">
                   หมายเหตุเบื้องต้น
@@ -2206,6 +2461,8 @@ export function AdminPage() {
                     <Loader2 className="h-4 w-4 animate-spin" />
                     กำลังสร้างออเดอร์...
                   </>
+                ) : createItems.length >= 2 ? (
+                  `สร้างออเดอร์รวม ${createItems.length} ชิ้น (ลิงก์เดียว)`
                 ) : (
                   'สร้างออเดอร์และสร้างลิงก์ส่งรูป'
                 )}

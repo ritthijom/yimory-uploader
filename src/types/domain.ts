@@ -171,6 +171,20 @@ export interface OrderProof {
   proof_url?: string;
 }
 
+export interface AdminBundleItemSummary {
+  order_code: string;
+  product_id: string;
+  product_name: string;
+  product_slug: string;
+  layout_type: string;
+  item_index: number;
+  item_label?: string | null;
+  upload_count: number;
+  total_slots: number;
+  required_slots: number;
+  status: OrderStatus;
+}
+
 export interface CustomerOrderPayload {
   order: Order;
   product: Product;
@@ -178,6 +192,10 @@ export interface CustomerOrderPayload {
   fields: ProductField[];
   uploads: OrderUpload[];
   proofs?: OrderProof[];
+  /** Multi-item bundle: full payloads for every item in the customer's bundle (item 1, item 2, ...) */
+  bundle_items?: CustomerOrderPayload[];
+  /** Admin detail view: sibling summaries for quick item-tab switching */
+  bundle_siblings?: AdminBundleItemSummary[];
 }
 
 export interface AdminOrderListItem extends Order {
@@ -192,6 +210,7 @@ export interface AdminOrderListItem extends Order {
   upload_count: number;
   total_slots: number;
   required_slots: number;
+  bundle_items?: AdminBundleItemSummary[];
 }
 
 export interface ExportFileItem {
@@ -215,6 +234,15 @@ export interface ExportUrlsResponse {
   fields: ProductField[];
   files: ExportFileItem[];
   expiresInSeconds: number;
+  bundleSections?: Array<{
+    itemIndex: number;
+    itemLabel?: string | null;
+    folderName: string;
+    order: Order;
+    product: Product;
+    fields: ProductField[];
+    files: ExportFileItem[];
+  }>;
 }
 
 export const ORDER_STATUS_META: Record<

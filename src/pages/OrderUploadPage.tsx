@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatedCheckmark } from '../components/AnimatedCheckmark';
+import { CustomerBundleHub, type BundleItemState } from '../components/CustomerBundleHub';
 import { FirstYear12mWizard } from '../components/FirstYear12mWizard';
 import { InAppBrowserBanner } from '../components/InAppBrowserBanner';
 import { ProofReviewCard } from '../components/ProofReviewCard';
@@ -40,6 +41,31 @@ import type {
 const MESSENGER_URL = 'https://m.me/yimorystudio';
 const LINE_OA_URL = 'https://lin.ee/UQGgETA';
 
+function buildInitialBundleItemState(data: CustomerOrderPayload): BundleItemState {
+  const initVariant: Record<string, string> = {};
+  for (const v of data.product.variants ?? []) {
+    if (v.default) initVariant[v.key] = v.default;
+  }
+  const mergedVariant = { ...initVariant, ...(data.order.selected_variant ?? {}) };
+
+  const initFields: Record<string, string> = {};
+  for (const f of data.fields ?? []) {
+    if (f.default_value) initFields[f.field_key] = f.default_value;
+  }
+  const mergedFields = { ...initFields, ...(data.order.field_values ?? {}) };
+  if (data.order.customer_note && !mergedFields.customer_note) {
+    mergedFields.customer_note = data.order.customer_note;
+  }
+
+  return {
+    payload: data,
+    selectedVariant: mergedVariant,
+    fieldValues: mergedFields,
+    uploads: data.uploads ?? [],
+    saveState: 'idle',
+  };
+}
+
 export function OrderUploadPage() {
   const params = new URLSearchParams(window.location.search);
   const orderCode = params.get('order')?.trim() ?? '';
@@ -52,6 +78,7 @@ export function OrderUploadPage() {
   const [selectedVariant, setSelectedVariant] = useState<Record<string, string>>({});
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [uploads, setUploads] = useState<OrderUpload[]>([]);
+  const [bundleItemsState, setBundleItemsState] = useState<BundleItemState[]>([]);
 
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const saveTimerRef = useRef<number | null>(null);
@@ -59,9 +86,27 @@ export function OrderUploadPage() {
     selected_variant: Record<string, string>;
     field_values: Record<string, string>;
   } | null>(null);
+  const bundleSaveTimersRef = useRef<Map<string, number>>(new Map());
+  const bundleDraftsRef = useRef<
+    Map<
+      string,
+      {
+        selected_variant: Record<string, string>;
+        field_values: Record<string, string>;
+      }
+    >
+  >(new Map());
 
   const [activeSlot, setActiveSlot] = useState<ProductSlot | null>(null);
+  const [activeBundleSlotTarget, setActiveBundleSlotTarget] = useState<{
+    itemOrderCode: string;
+    slot: ProductSlot;
+  } | null>(null);
   const [swapSourceSlotId, setSwapSourceSlotId] = useState<string | null>(null);
+  const [bundleSwapState, setBundleSwapState] = useState<{
+    itemOrderCode: string;
+    slotId: string;
+  } | null>(null);
   const [swapping, setSwapping] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
@@ -112,6 +157,11 @@ export function OrderUploadPage() {
 
         setSelectedVariant(mergedVariant);
         setFieldValues(mergedFields);
+        if (data.bundle_items && data.bundle_items.length >= 2) {
+          setBundleItemsState(data.bundle_items.map(buildInitialBundleItemState));
+        } else {
+          setBundleItemsState([]);
+        }
       })
       .catch((err) => {
         if (cancelled) return;
@@ -168,8 +218,85 @@ export function OrderUploadPage() {
   useEffect(() => {
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      for (const timer of bundleSaveTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
     };
   }, []);
+
+  const isBundle = bundleItemsState.length >= 2;
+
+  const flushBundleItemSave = useCallback(
+    async (itemOrderCode: string) => {
+      const draft = bundleDraftsRef.current.get(itemOrderCode);
+      if (!draft || !token) return;
+      const existingTimer = bundleSaveTimersRef.current.get(itemOrderCode);
+      if (existingTimer) {
+        window.clearTimeout(existingTimer);
+        bundleSaveTimersRef.current.delete(itemOrderCode);
+      }
+      bundleDraftsRef.current.delete(itemOrderCode);
+      setBundleItemsState((prev) =>
+        prev.map((it) =>
+          it.payload.order.order_code === itemOrderCode ? { ...it, saveState: 'saving' } : it,
+        ),
+      );
+      try {
+        const { order } = await patchCustomerOrder(itemOrderCode, token, {
+          selected_variant: draft.selected_variant,
+          field_values: draft.field_values,
+          customer_note: draft.field_values.customer_note ?? null,
+        });
+        setBundleItemsState((prev) =>
+          prev.map((it) =>
+            it.payload.order.order_code === itemOrderCode
+              ? { ...it, payload: { ...it.payload, order }, saveState: 'saved' }
+              : it,
+          ),
+        );
+      } catch {
+        setBundleItemsState((prev) =>
+          prev.map((it) =>
+            it.payload.order.order_code === itemOrderCode ? { ...it, saveState: 'error' } : it,
+          ),
+        );
+      }
+    },
+    [token],
+  );
+
+  const scheduleBundleItemSave = useCallback(
+    (
+      itemOrderCode: string,
+      nextVariant: Record<string, string>,
+      nextFields: Record<string, string>,
+    ) => {
+      bundleDraftsRef.current.set(itemOrderCode, {
+        selected_variant: nextVariant,
+        field_values: nextFields,
+      });
+      setBundleItemsState((prev) =>
+        prev.map((it) =>
+          it.payload.order.order_code === itemOrderCode ? { ...it, saveState: 'saving' } : it,
+        ),
+      );
+      const existingTimer = bundleSaveTimersRef.current.get(itemOrderCode);
+      if (existingTimer) window.clearTimeout(existingTimer);
+      const nextTimer = window.setTimeout(() => {
+        void flushBundleItemSave(itemOrderCode);
+      }, 650);
+      bundleSaveTimersRef.current.set(itemOrderCode, nextTimer);
+    },
+    [flushBundleItemSave],
+  );
+
+  const flushAllBundleSaves = useCallback(async () => {
+    const pendingCodes = Array.from(bundleDraftsRef.current.keys());
+    await Promise.all([
+      flushAutoSave(),
+      ...pendingCodes.map((code) => flushBundleItemSave(code)),
+    ]);
+  }, [flushAutoSave, flushBundleItemSave]);
 
   const uploadsBySlotId = useMemo(() => {
     return new Map(uploads.map((u) => [u.slot_id, u]));
@@ -220,6 +347,130 @@ export function OrderUploadPage() {
     scheduleAutoSave(selectedVariant, next);
   };
 
+  const handleBundleChangeVariant = (itemOrderCode: string, key: string, value: string) => {
+    setBundleItemsState((prev) =>
+      prev.map((it) => {
+        if (it.payload.order.order_code !== itemOrderCode) return it;
+        const nextVariant = { ...it.selectedVariant, [key]: value };
+        scheduleBundleItemSave(itemOrderCode, nextVariant, it.fieldValues);
+        return { ...it, selectedVariant: nextVariant };
+      }),
+    );
+  };
+
+  const handleBundleChangeVariantsBatch = (
+    itemOrderCode: string,
+    updates: Record<string, string>,
+  ) => {
+    setBundleItemsState((prev) =>
+      prev.map((it) => {
+        if (it.payload.order.order_code !== itemOrderCode) return it;
+        const nextVariant = { ...it.selectedVariant, ...updates };
+        scheduleBundleItemSave(itemOrderCode, nextVariant, it.fieldValues);
+        return { ...it, selectedVariant: nextVariant };
+      }),
+    );
+  };
+
+  const handleBundleChangeField = (itemOrderCode: string, key: string, value: string) => {
+    setBundleItemsState((prev) =>
+      prev.map((it) => {
+        if (it.payload.order.order_code !== itemOrderCode) return it;
+        const nextFields = { ...it.fieldValues, [key]: value };
+        scheduleBundleItemSave(itemOrderCode, it.selectedVariant, nextFields);
+        return { ...it, fieldValues: nextFields };
+      }),
+    );
+  };
+
+  const handleBundleChangeFieldsBatch = (
+    itemOrderCode: string,
+    updates: Record<string, string>,
+  ) => {
+    setBundleItemsState((prev) =>
+      prev.map((it) => {
+        if (it.payload.order.order_code !== itemOrderCode) return it;
+        const nextFields = { ...it.fieldValues, ...updates };
+        scheduleBundleItemSave(itemOrderCode, it.selectedVariant, nextFields);
+        return { ...it, fieldValues: nextFields };
+      }),
+    );
+  };
+
+  const handleBundleChangeShipping = (
+    key: 'shipping_name' | 'shipping_phone' | 'shipping_address',
+    val: string,
+  ) => {
+    const nextPrimaryFields = { ...fieldValues, [key]: val };
+    setFieldValues(nextPrimaryFields);
+    // Keep primary item in bundleItemsState aligned too and save through primary order (which syncs to siblings)
+    setBundleItemsState((prev) =>
+      prev.map((it) =>
+        it.payload.order.order_code === orderCode
+          ? { ...it, fieldValues: { ...it.fieldValues, [key]: val } }
+          : it,
+      ),
+    );
+    const primaryItem = bundleItemsState.find((it) => it.payload.order.order_code === orderCode);
+    scheduleAutoSave(primaryItem?.selectedVariant ?? selectedVariant, nextPrimaryFields);
+  };
+
+  const handleBundleSelectSlot = async (itemOrderCode: string, slot: ProductSlot) => {
+    if (bundleSwapState && bundleSwapState.itemOrderCode === itemOrderCode) {
+      if (bundleSwapState.slotId === slot.id) {
+        setBundleSwapState(null);
+        return;
+      }
+      setSwapping(true);
+      setSubmitError(null);
+      try {
+        const { uploads: updatedUploads } = await swapOrderSlots(
+          itemOrderCode,
+          token,
+          bundleSwapState.slotId,
+          slot.id,
+        );
+        setBundleItemsState((prev) =>
+          prev.map((it) =>
+            it.payload.order.order_code === itemOrderCode ? { ...it, uploads: updatedUploads } : it,
+          ),
+        );
+      } catch (err) {
+        setSubmitError(err instanceof Error ? err.message : 'ไม่สามารถสลับตำแหน่งรูปได้');
+      } finally {
+        setSwapping(false);
+        setBundleSwapState(null);
+      }
+      return;
+    }
+
+    setActiveBundleSlotTarget({ itemOrderCode, slot });
+  };
+
+  const performBundleSubmit = async (allowIncomplete: boolean) => {
+    setSubmitError(null);
+    setSubmitting(true);
+    try {
+      await flushAllBundleSaves();
+      const { order } = await submitCustomerOrder(orderCode, token, allowIncomplete);
+      setPayload((prev) => (prev ? { ...prev, order } : prev));
+      setBundleItemsState((prev) =>
+        prev.map((it) => ({
+          ...it,
+          payload: {
+            ...it.payload,
+            order: { ...it.payload.order, status: order.status, submitted_at: order.submitted_at },
+          },
+        })),
+      );
+      setShowSuccessModal(true);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'ไม่สามารถยืนยันส่งงานได้');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleSelectSlot = async (slot: ProductSlot) => {
     if (swapSourceSlotId) {
       if (swapSourceSlotId === slot.id) {
@@ -263,15 +514,21 @@ export function OrderUploadPage() {
     }
   };
 
+  const totalBundleUploads = isBundle
+    ? bundleItemsState.reduce((sum, it) => sum + it.uploads.length, 0)
+    : uploads.length;
+
   const handleCopyReplyCode = async () => {
     if (!payload) return;
     const customerLabel = payload.order.customer_name
       ? ` (คุณ ${payload.order.customer_name})`
       : '';
-    const pairDetail = isUnlimitedPairs
-      ? ` • ${uploads.length} รูป (${pairSummary.billablePairs} คู่ / ${pairSummary.billableFrames} กรอบ ฿${pairSummary.promoPrice.toLocaleString('th-TH')})`
-      : '';
-    const text = `ส่งรูปเรียบร้อยแล้วค่ะ${customerLabel} รหัสออเดอร์: ${payload.order.order_code}${pairDetail}`;
+    const extraDetail = isBundle
+      ? ` • รวม ${bundleItemsState.length} ชิ้นงาน (${totalBundleUploads} รูป)`
+      : isUnlimitedPairs
+        ? ` • ${uploads.length} รูป (${pairSummary.billablePairs} คู่ / ${pairSummary.billableFrames} กรอบ ฿${pairSummary.promoPrice.toLocaleString('th-TH')})`
+        : '';
+    const text = `ส่งรูปเรียบร้อยแล้วค่ะ${customerLabel} รหัสออเดอร์: ${payload.order.order_code}${extraDetail}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedCode(true);
@@ -340,7 +597,7 @@ export function OrderUploadPage() {
             <YimoryLogo variant="horizontal" size="sm" />
             <span className="hidden h-4 w-px bg-yimory-border sm:inline-block" />
             <span className="hidden truncate text-xs text-yimory-muted sm:inline-block">
-              {product.name}
+              {isBundle ? `ออเดอร์รวม ${bundleItemsState.length} ชิ้นงาน` : product.name}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -483,13 +740,15 @@ export function OrderUploadPage() {
                     <AnimatedCheckmark size="md" />
                     <div className="space-y-2">
                       <h2 className="text-base font-bold text-[#146145]">
-                        {isUnlimitedPairs
-                          ? `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปทั้ง ${uploads.length} รูปแล้วค่ะ`
-                          : uploads.length >= slots.length && slots.length > 0
-                            ? slots.length === 1
-                              ? 'ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปของคุณเรียบร้อยแล้วค่ะ'
-                              : `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปครบทั้ง ${slots.length} รูปแล้วค่ะ`
-                            : `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปทั้ง ${uploads.length} รูปแล้วค่ะ`}
+                        {isBundle
+                          ? `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับครบทั้ง ${bundleItemsState.length} ชิ้นงาน (${totalBundleUploads} รูป) แล้วค่ะ`
+                          : isUnlimitedPairs
+                            ? `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปทั้ง ${uploads.length} รูปแล้วค่ะ`
+                            : uploads.length >= slots.length && slots.length > 0
+                              ? slots.length === 1
+                                ? 'ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปของคุณเรียบร้อยแล้วค่ะ'
+                                : `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปครบทั้ง ${slots.length} รูปแล้วค่ะ`
+                              : `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปทั้ง ${uploads.length} รูปแล้วค่ะ`}
                       </h2>
                       <ul className="space-y-1.5 text-xs leading-relaxed text-[#146145]/90 sm:text-sm">
                         <li>
@@ -571,7 +830,70 @@ export function OrderUploadPage() {
           </div>
         )}
 
-        {isUnlimitedPairs ? (
+        {isBundle ? (
+          <CustomerBundleHub
+            token={token}
+            items={bundleItemsState}
+            readOnly={readOnly}
+            submitting={submitting}
+            submitError={submitError}
+            swapState={bundleSwapState}
+            swapping={swapping}
+            shippingValues={{
+              shipping_name: fieldValues.shipping_name ?? '',
+              shipping_phone: fieldValues.shipping_phone ?? '',
+              shipping_address: fieldValues.shipping_address ?? '',
+            }}
+            onChangeShipping={handleBundleChangeShipping}
+            onSelectSlot={(code, slot) => void handleBundleSelectSlot(code, slot)}
+            onStartSwap={(code, slotId) => setBundleSwapState({ itemOrderCode: code, slotId })}
+            onCancelSwap={() => setBundleSwapState(null)}
+            onChangeVariant={handleBundleChangeVariant}
+            onChangeVariantsBatch={handleBundleChangeVariantsBatch}
+            onChangeField={handleBundleChangeField}
+            onChangeFieldsBatch={handleBundleChangeFieldsBatch}
+            onRetrySave={(code) => void flushBundleItemSave(code)}
+            onSlotsExpanded={(code, nextSlots) => {
+              setBundleItemsState((prev) =>
+                prev.map((it) =>
+                  it.payload.order.order_code === code
+                    ? { ...it, payload: { ...it.payload, slots: nextSlots } }
+                    : it,
+                ),
+              );
+            }}
+            onBatchUploaded={(code, newUploads) => {
+              setBundleItemsState((prev) =>
+                prev.map((it) => {
+                  if (it.payload.order.order_code !== code) return it;
+                  const nextMap = new Map(it.uploads.map((u) => [u.slot_id, u]));
+                  for (const u of newUploads) nextMap.set(u.slot_id, u);
+                  return { ...it, uploads: Array.from(nextMap.values()) };
+                }),
+              );
+            }}
+            onUploadDeleted={(code, slotId) => {
+              setBundleItemsState((prev) =>
+                prev.map((it) =>
+                  it.payload.order.order_code === code
+                    ? { ...it, uploads: it.uploads.filter((u) => u.slot_id !== slotId) }
+                    : it,
+                ),
+              );
+            }}
+            onClearedAllUploads={(code) => {
+              setBundleItemsState((prev) =>
+                prev.map((it) =>
+                  it.payload.order.order_code === code ? { ...it, uploads: [] } : it,
+                ),
+              );
+            }}
+            onConfirmSubmitBundle={(allowIncomplete) => {
+              if (submitting || totalBundleUploads === 0) return;
+              void performBundleSubmit(allowIncomplete);
+            }}
+          />
+        ) : isUnlimitedPairs ? (
           <div className="mx-auto max-w-2xl relative">
             {swapping && (
               <div className="fixed inset-0 z-40 flex items-center justify-center bg-white/75 backdrop-blur-[1px]">
@@ -663,8 +985,8 @@ export function OrderUploadPage() {
         )}
       </main>
 
-      {/* Upload / Slot Action Modal */}
-      {activeSlot && (
+      {/* Upload / Slot Action Modal (Single Item) */}
+      {!isBundle && activeSlot && (
         <UploadModal
           orderCode={order.order_code}
           token={token}
@@ -694,6 +1016,67 @@ export function OrderUploadPage() {
           }
         />
       )}
+
+      {/* Upload / Slot Action Modal (Multi-Item Bundle) */}
+      {isBundle && activeBundleSlotTarget && (() => {
+        const targetItem = bundleItemsState.find(
+          (it) => it.payload.order.order_code === activeBundleSlotTarget.itemOrderCode,
+        );
+        if (!targetItem) return null;
+        const targetUploadsMap = new Map(targetItem.uploads.map((u) => [u.slot_id, u]));
+        const curUpload = targetUploadsMap.get(activeBundleSlotTarget.slot.id);
+        const dupCounts = new Map<string, number>();
+        for (const u of targetItem.uploads) {
+          dupCounts.set(u.file_hash, (dupCounts.get(u.file_hash) ?? 0) + 1);
+        }
+        const isDup = Boolean(curUpload && (dupCounts.get(curUpload.file_hash) ?? 0) > 1);
+        const targetIsUnlim = isUnlimitedPairProduct(targetItem.payload.product);
+        const targetCode = targetItem.payload.order.order_code;
+
+        return (
+          <UploadModal
+            orderCode={targetCode}
+            token={token}
+            slot={activeBundleSlotTarget.slot}
+            currentUpload={curUpload}
+            customLabel={
+              targetItem.fieldValues[getSlotLabelFieldKey(activeBundleSlotTarget.slot.slot_key)] ??
+              ''
+            }
+            allowEditLabel={!targetIsUnlim && targetItem.payload.slots.length > 1}
+            isDuplicate={isDup}
+            readOnly={readOnly}
+            canSwap={targetItem.payload.slots.length > 1}
+            onClose={() => setActiveBundleSlotTarget(null)}
+            onUploaded={(newUpload) => {
+              setBundleItemsState((prev) =>
+                prev.map((it) => {
+                  if (it.payload.order.order_code !== targetCode) return it;
+                  const filtered = it.uploads.filter((u) => u.slot_id !== newUpload.slot_id);
+                  return { ...it, uploads: [...filtered, newUpload] };
+                }),
+              );
+            }}
+            onDeleted={(slotId) => {
+              setBundleItemsState((prev) =>
+                prev.map((it) =>
+                  it.payload.order.order_code === targetCode
+                    ? { ...it, uploads: it.uploads.filter((u) => u.slot_id !== slotId) }
+                    : it,
+                ),
+              );
+            }}
+            onStartSwap={(slotId) => setBundleSwapState({ itemOrderCode: targetCode, slotId })}
+            onChangeLabel={(nextVal) =>
+              handleBundleChangeField(
+                targetCode,
+                getSlotLabelFieldKey(activeBundleSlotTarget.slot.slot_key),
+                nextVal,
+              )
+            }
+          />
+        );
+      })()}
 
       {/* Rainbow Confetti Celebration Overlay */}
       <MotionConfettiOverlay active={showSuccessModal} />
@@ -728,13 +1111,15 @@ export function OrderUploadPage() {
             </div>
 
             <h3 className="mt-3 text-lg font-bold text-[#302D2B]">
-              {isUnlimitedPairs
-                ? `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปทั้ง ${uploads.length} รูปแล้วค่ะ`
-                : uploads.length >= slots.length && slots.length > 0
-                  ? slots.length === 1
-                    ? 'ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปของคุณเรียบร้อยแล้วค่ะ'
-                    : `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปครบทั้ง ${slots.length} รูปแล้วค่ะ`
-                  : `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปทั้ง ${uploads.length} รูปแล้วค่ะ`}
+              {isBundle
+                ? `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับครบทั้ง ${bundleItemsState.length} ชิ้นงาน (${totalBundleUploads} รูป) แล้วค่ะ`
+                : isUnlimitedPairs
+                  ? `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปทั้ง ${uploads.length} รูปแล้วค่ะ`
+                  : uploads.length >= slots.length && slots.length > 0
+                    ? slots.length === 1
+                      ? 'ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปของคุณเรียบร้อยแล้วค่ะ'
+                      : `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปครบทั้ง ${slots.length} รูปแล้วค่ะ`
+                    : `ขอบคุณที่ส่งรูปให้ YIMORY นะคะ เราได้รับรูปทั้ง ${uploads.length} รูปแล้วค่ะ`}
             </h3>
             <div className="mt-3 space-y-2 rounded-2xl bg-[#FAF9F7] p-3.5 text-left text-xs leading-relaxed text-[#5A544F]">
               <p>
@@ -821,7 +1206,70 @@ export function OrderUploadPage() {
             <ul className="space-y-2 rounded-2xl bg-[#FAF9F7] p-4 text-xs leading-relaxed text-[#5A544F]">
               <li>
                 •{' '}
-                {isUnlimitedPairs ? (
+                {isBundle ? (
+          <CustomerBundleHub
+            token={token}
+            items={bundleItemsState}
+            readOnly={readOnly}
+            submitting={submitting}
+            submitError={submitError}
+            swapState={bundleSwapState}
+            swapping={swapping}
+            shippingValues={{
+              shipping_name: fieldValues.shipping_name ?? '',
+              shipping_phone: fieldValues.shipping_phone ?? '',
+              shipping_address: fieldValues.shipping_address ?? '',
+            }}
+            onChangeShipping={handleBundleChangeShipping}
+            onSelectSlot={(code, slot) => void handleBundleSelectSlot(code, slot)}
+            onStartSwap={(code, slotId) => setBundleSwapState({ itemOrderCode: code, slotId })}
+            onCancelSwap={() => setBundleSwapState(null)}
+            onChangeVariant={handleBundleChangeVariant}
+            onChangeVariantsBatch={handleBundleChangeVariantsBatch}
+            onChangeField={handleBundleChangeField}
+            onChangeFieldsBatch={handleBundleChangeFieldsBatch}
+            onRetrySave={(code) => void flushBundleItemSave(code)}
+            onSlotsExpanded={(code, nextSlots) => {
+              setBundleItemsState((prev) =>
+                prev.map((it) =>
+                  it.payload.order.order_code === code
+                    ? { ...it, payload: { ...it.payload, slots: nextSlots } }
+                    : it,
+                ),
+              );
+            }}
+            onBatchUploaded={(code, newUploads) => {
+              setBundleItemsState((prev) =>
+                prev.map((it) => {
+                  if (it.payload.order.order_code !== code) return it;
+                  const nextMap = new Map(it.uploads.map((u) => [u.slot_id, u]));
+                  for (const u of newUploads) nextMap.set(u.slot_id, u);
+                  return { ...it, uploads: Array.from(nextMap.values()) };
+                }),
+              );
+            }}
+            onUploadDeleted={(code, slotId) => {
+              setBundleItemsState((prev) =>
+                prev.map((it) =>
+                  it.payload.order.order_code === code
+                    ? { ...it, uploads: it.uploads.filter((u) => u.slot_id !== slotId) }
+                    : it,
+                ),
+              );
+            }}
+            onClearedAllUploads={(code) => {
+              setBundleItemsState((prev) =>
+                prev.map((it) =>
+                  it.payload.order.order_code === code ? { ...it, uploads: [] } : it,
+                ),
+              );
+            }}
+            onConfirmSubmitBundle={(allowIncomplete) => {
+              if (submitting || totalBundleUploads === 0) return;
+              void performBundleSubmit(allowIncomplete);
+            }}
+          />
+        ) : isUnlimitedPairs ? (
                   <>
                     <strong className="text-[#302D2B]">เพิ่มรูปได้เป็นคู่ (2, 4, 6… กรอบ):</strong>{' '}
                     เลือกรูปหลายรูปพร้อมกันได้เลย แนวตั้ง/แนวนอนปรับอัตโนมัติและแตะครอปได้ค่ะ
