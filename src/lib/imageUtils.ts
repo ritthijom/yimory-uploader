@@ -237,6 +237,11 @@ function buildOrderSummaryText(data: ExportUrlsResponse): string {
           `${variantDef.label} (${variantDef.key}): ${opt ? `${opt.label} [${val}]` : val ?? '-'}`,
         );
       }
+      if (sec.order.field_values?.frame_orientation) {
+        lines.push(
+          `แนวกรอบ: ${sec.order.field_values.frame_orientation === 'landscape' ? 'แนวนอน (6×4)' : 'แนวตั้ง (4×6)'}`,
+        );
+      }
       if (sec.order.field_values?.frame_caption?.trim()) {
         lines.push(`ข้อความบนรูป/กรอบ: ${sec.order.field_values.frame_caption.trim()}`);
       }
@@ -293,6 +298,11 @@ function buildOrderSummaryText(data: ExportUrlsResponse): string {
   }
 
   lines.push('', '--- CUSTOM FIELDS ---');
+  if (order.field_values?.frame_orientation) {
+    lines.push(
+      `แนวกรอบ (frame_orientation): ${order.field_values.frame_orientation === 'landscape' ? 'แนวนอน (6×4)' : 'แนวตั้ง (4×6)'}`,
+    );
+  }
   if (order.field_values?.frame_caption?.trim()) {
     lines.push(`ข้อความบนรูป/กรอบ (frame_caption): ${order.field_values.frame_caption.trim()}`);
   }

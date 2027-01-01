@@ -36,7 +36,11 @@ import { PromptPayQrCard } from './PromptPayQrCard';
 
 interface AdminBillSummaryViewProps {
   products: Product[];
-  onCreateOrderFromBill?: (prefill: { note: string; productName?: string }) => void;
+  onCreateOrderFromBill?: (prefill: {
+    note: string;
+    productName?: string;
+    items?: BillItem[];
+  }) => void;
   onOpenProductManager?: () => void;
 }
 
@@ -770,6 +774,26 @@ export function AdminBillSummaryView({
               บันทึกประวัติ + คัดลอกบิลขาย
             </button>
 
+            {onCreateOrderFromBill && (
+              <button
+                type="button"
+                onClick={() => {
+                  const validBillItems = items
+                    .filter((i) => i.name.trim())
+                    .map((i) => ({ ...i, qty: Math.max(1, i.qty || 1) }));
+                  onCreateOrderFromBill({
+                    note: note.trim(),
+                    productName: validBillItems[0]?.name,
+                    items: validBillItems,
+                  });
+                }}
+                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border-2 border-yimory-coral/40 bg-yimory-coral-soft/60 px-4 py-2.5 text-sm font-bold text-yimory-coral transition hover:bg-yimory-coral hover:text-white active:scale-[0.98]"
+              >
+                <Plus className="h-4 w-4" />
+                เปิดออเดอร์จากบิลนี้ ({items.reduce((sum, i) => sum + Math.max(1, i.qty || 1), 0)} ชิ้น)
+              </button>
+            )}
+
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
@@ -906,12 +930,13 @@ export function AdminBillSummaryView({
                           onCreateOrderFromBill({
                             note: entry.note,
                             productName: entry.items[0]?.name,
+                            items: entry.items,
                           })
                         }
                         className="inline-flex items-center gap-1 rounded-full bg-yimory-coral-soft px-3 py-1.5 text-xs font-semibold text-yimory-coral transition hover:bg-yimory-coral hover:text-white"
                       >
                         <Plus className="h-3.5 w-3.5" />
-                        เปิดออเดอร์
+                        เปิดออเดอร์ ({entry.items.reduce((sum, i) => sum + Math.max(1, i.qty || 1), 0)} ชิ้น)
                       </button>
                     )}
                     <button

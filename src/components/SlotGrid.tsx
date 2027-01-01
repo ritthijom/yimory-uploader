@@ -7,6 +7,7 @@ import {
   Maximize2,
   RefreshCw,
 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { resolveClockLayerColors } from '../lib/clockPalettes';
 import { LOW_RES_THRESHOLD_PX } from '../lib/imageUtils';
 import { getResolvedSlotLabel } from '../lib/slotLabels';
@@ -63,6 +64,32 @@ export function SlotGrid({
   const isClockRing = product.layout_type === 'clock_ring';
   const isSingleCanvas =
     !isClockRing && (product.layout_type === 'single_canvas' || (cols === 1 && rows === 1));
+
+  // Auto-detect orientation for single-canvas frames (e.g. รูปวาด+กรอบ 4x6, กรอบสัตว์เลี้ยง)
+  const singleSlotUpload = isSingleCanvas && slots[0] ? uploadsBySlotId.get(slots[0].id) : undefined;
+  const [loadedDims, setLoadedDims] = useState<{ w: number; h: number } | null>(null);
+
+  useEffect(() => {
+    setLoadedDims(null);
+  }, [singleSlotUpload?.id, singleSlotUpload?.thumb_url]);
+
+  const effectiveSingleW = loadedDims?.w || singleSlotUpload?.width || 0;
+  const effectiveSingleH = loadedDims?.h || singleSlotUpload?.height || 0;
+  const explicitOrientation = fieldValues?.frame_orientation;
+  const singleOrientation: 'landscape' | 'portrait' =
+    explicitOrientation === 'landscape'
+      ? 'landscape'
+      : explicitOrientation === 'portrait'
+        ? 'portrait'
+        : effectiveSingleW > 0 && effectiveSingleH > 0 && effectiveSingleW > effectiveSingleH * 1.03
+          ? 'landscape'
+          : 'portrait';
+  const isSingleSquareAuto =
+    !explicitOrientation &&
+    effectiveSingleW > 0 &&
+    effectiveSingleH > 0 &&
+    Math.abs(effectiveSingleW - effectiveSingleH) / Math.max(effectiveSingleW, effectiveSingleH) <=
+      0.06;
 
   const frameColorKey = selectedVariant?.frame_color ?? 'white';
   const frameColorOpt = product.variants
@@ -324,8 +351,12 @@ export function SlotGrid({
   return (
     <div className="mx-auto w-full">
       <div
-        className={`relative mx-auto w-full rounded-2xl p-3 sm:p-5 transition-colors shadow-frame ${
-          isSingleCanvas ? 'max-w-sm' : 'max-w-xl'
+        className={`relative mx-auto w-full rounded-2xl p-3 sm:p-5 transition-all duration-300 shadow-frame ${
+          isSingleCanvas
+            ? singleOrientation === 'landscape'
+              ? 'max-w-md'
+              : 'max-w-sm'
+            : 'max-w-xl'
         } ${outerFrameClass}`}
         style={customFrameHex ? { backgroundColor: customFrameHex } : undefined}
       >
@@ -412,9 +443,13 @@ export function SlotGrid({
 
                   {/* พื้นที่รูปภาพ */}
                   <div
-                    className={`relative flex w-full flex-1 items-center justify-center overflow-hidden rounded-md bg-[#F6F1EA]/75 ${
+                    className={`relative flex w-full flex-1 items-center justify-center overflow-hidden rounded-md bg-[#F6F1EA]/75 transition-all duration-300 ${
                       isSingleCanvas
-                        ? 'aspect-[3/4]'
+                        ? isSingleSquareAuto
+                          ? 'aspect-square'
+                          : singleOrientation === 'landscape'
+                            ? 'aspect-[3/2]'
+                            : 'aspect-[2/3]'
                         : isCenterHero
                           ? 'min-h-[110px] sm:min-h-[170px]'
                           : 'aspect-[3/4]'
@@ -425,6 +460,16 @@ export function SlotGrid({
                         src={upload.thumb_url}
                         alt={getResolvedSlotLabel(slot, fieldValues)}
                         loading="lazy"
+                        onLoad={
+                          isSingleCanvas
+                            ? (e) => {
+                                const img = e.currentTarget;
+                                if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                                  setLoadedDims({ w: img.naturalWidth, h: img.naturalHeight });
+                                }
+                              }
+                            : undefined
+                        }
                         className="h-full w-full object-cover"
                       />
                     ) : showEmptySampleOverlay ? (

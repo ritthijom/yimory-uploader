@@ -272,6 +272,11 @@ export function AdminOrderDetailDrawer({
       const val = (order.field_values?.[f.field_key] ?? '').trim();
       if (val) lines.push(`${f.label_th}: ${val}`);
     }
+    if (order.field_values?.frame_orientation) {
+      lines.push(
+        `แนวกรอบ: ${order.field_values.frame_orientation === 'landscape' ? 'แนวนอน' : 'แนวตั้ง'}`,
+      );
+    }
     if ((order.field_values?.frame_caption ?? '').trim()) {
       lines.push(`ข้อความบนรูป/กรอบ: ${order.field_values.frame_caption.trim()}`);
     }
@@ -1299,6 +1304,16 @@ export function AdminOrderDetailDrawer({
                       </div>
                     );
                   })}
+                  {detail.order.field_values?.frame_orientation && (
+                    <div className="flex justify-between gap-4 py-2">
+                      <dt className="text-[#78726D]">แนวกรอบ</dt>
+                      <dd className="text-right font-semibold text-[#302D2B]">
+                        {detail.order.field_values.frame_orientation === 'landscape'
+                          ? 'แนวนอน (6×4)'
+                          : 'แนวตั้ง (4×6)'}
+                      </dd>
+                    </div>
+                  )}
                   {detail.order.field_values?.frame_caption?.trim() && (
                     <div className="flex justify-between gap-4 py-2">
                       <dt className="text-[#78726D]">ข้อความบนรูป / กรอบ</dt>

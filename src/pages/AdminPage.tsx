@@ -49,6 +49,7 @@ import {
   patchAdminOrder,
   type CreateAdminOrderItemInput,
 } from '../lib/api';
+import type { BillItem } from '../lib/bill';
 import { exportOrderAsZip } from '../lib/imageUtils';
 import {
   calculateFrame4x6Summary,
@@ -511,6 +512,36 @@ export function AdminPage() {
     setCreateItems((prev) => [...prev, makeCreateItemDraft(defaultId)]);
   };
 
+  const handleDuplicateCreateItem = (item: CreateOrderItemDraft) => {
+    setCreateItems((prev) => [
+      ...prev,
+      {
+        ...item,
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        itemLabel: '',
+        selectedVariant: { ...item.selectedVariant },
+      },
+    ]);
+  };
+
+  const handleSetSingleProductCount = (baseItem: CreateOrderItemDraft, count: number) => {
+    const safeCount = Math.max(1, Math.min(20, count));
+    const next: CreateOrderItemDraft[] = [];
+    for (let i = 0; i < safeCount; i++) {
+      next.push(
+        i === 0
+          ? { ...baseItem, itemLabel: safeCount > 1 && !baseItem.itemLabel ? 'ชิ้นที่ 1' : baseItem.itemLabel }
+          : {
+              ...baseItem,
+              id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+              itemLabel: `ชิ้นที่ ${i + 1}`,
+              selectedVariant: { ...baseItem.selectedVariant },
+            },
+      );
+    }
+    setCreateItems(next);
+  };
+
   const handleRemoveCreateItem = (itemId: string) => {
     setCreateItems((prev) => (prev.length <= 1 ? prev : prev.filter((it) => it.id !== itemId)));
   };
@@ -918,15 +949,50 @@ export function AdminPage() {
     );
   }
 
-  const handleOpenCreateOrderFromBill = (prefill: { note: string; productName?: string }) => {
+  const matchProductByBillName = (rawName?: string): Product | undefined => {
+    if (!rawName?.trim()) return undefined;
+    const norm = (s: string) => s.toLowerCase().replace(/×/g, 'x').replace(/\s+/g, ' ').trim();
+    const target = norm(rawName);
+    return (
+      products.find((p) => norm(p.name) === target) ??
+      products.find((p) => target.includes(norm(p.name)) || norm(p.name).includes(target))
+    );
+  };
+
+  const handleOpenCreateOrderFromBill = (prefill: {
+    note: string;
+    productName?: string;
+    items?: BillItem[];
+  }) => {
     setCreatedLink(null);
     if (prefill.note) setNewCustomerNote(prefill.note);
-    if (prefill.productName) {
-      const matched = products.find(
-        (p) =>
-          p.name.toLowerCase().includes(prefill.productName!.toLowerCase()) ||
-          prefill.productName!.toLowerCase().includes(p.name.toLowerCase()),
-      );
+
+    const billItems = (prefill.items ?? []).filter((bi) => bi.name.trim());
+    if (billItems.length > 0 && products.length > 0) {
+      const expanded: CreateOrderItemDraft[] = [];
+      for (const bi of billItems) {
+        const matched = matchProductByBillName(bi.name) ?? products[0];
+        if (!matched) continue;
+        const qty = Math.max(1, Math.min(20, Math.round(bi.qty || 1)));
+        if (isUnlimitedPairProduct(matched)) {
+          expanded.push({
+            ...makeCreateItemDraft(matched.id),
+            initialFrameCount: Math.max(2, qty * 2),
+          });
+        } else {
+          for (let q = 0; q < qty; q++) {
+            expanded.push({
+              ...makeCreateItemDraft(matched.id),
+              itemLabel: qty > 1 ? `ชิ้นที่ ${q + 1}` : '',
+            });
+          }
+        }
+      }
+      if (expanded.length > 0) {
+        setCreateItems(expanded);
+      }
+    } else if (prefill.productName) {
+      const matched = matchProductByBillName(prefill.productName);
       if (matched) {
         setCreateItems([makeCreateItemDraft(matched.id)]);
       }
@@ -2096,14 +2162,26 @@ export function AdminPage() {
                           <span className="rounded-full bg-[#302D2B] px-2.5 py-0.5 text-[11px] font-bold text-white">
                             ชิ้นที่ {idx + 1}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveCreateItem(item.id)}
-                            className="inline-flex min-h-[32px] items-center gap-1 rounded-full px-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            ลบชิ้นนี้
-                          </button>
+                          <div className="flex items-center gap-1">
+                            {!isUnlim && (
+                              <button
+                                type="button"
+                                onClick={() => handleDuplicateCreateItem(item)}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-[#EAE8E5] bg-white px-2.5 text-[11px] font-semibold text-[#302D2B] hover:border-[#C65137]/50 hover:text-[#C65137]"
+                              >
+                                <Plus className="h-3 w-3" />
+                                ซ้ำอีกชิ้น
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveCreateItem(item.id)}
+                              className="inline-flex min-h-[32px] items-center gap-1 rounded-full px-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              ลบ
+                            </button>
+                          </div>
                         </div>
                       )}
 
@@ -2125,6 +2203,30 @@ export function AdminPage() {
                           badge: `฿${resolveProductBasePrice(p).toLocaleString('th-TH')}`,
                         }))}
                       />
+
+                      {createItems.length === 1 && !isUnlim && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FAF9F7] px-3 py-2">
+                          <span className="text-xs font-semibold text-[#5A544F]">
+                            จำนวนชิ้นงาน (1 รูปต่อชิ้น):
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {[1, 2, 3, 4].map((cnt) => (
+                              <button
+                                key={cnt}
+                                type="button"
+                                onClick={() => handleSetSingleProductCount(item, cnt)}
+                                className={`min-h-[32px] min-w-[36px] rounded-full border px-2.5 text-xs font-bold transition active:scale-95 ${
+                                  cnt === 1
+                                    ? 'border-[#302D2B] bg-[#302D2B] text-white'
+                                    : 'border-[#EAE8E5] bg-white text-[#302D2B] hover:border-[#C65137] hover:text-[#C65137]'
+                                }`}
+                              >
+                                {cnt} ชิ้น
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       {createItems.length > 1 && (
                         <div>

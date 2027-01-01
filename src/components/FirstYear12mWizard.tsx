@@ -870,33 +870,81 @@ export function FirstYear12mWizard({
   ];
   const stepsMeta = bundleItemMode ? allStepsMeta.slice(0, 2) : allStepsMeta;
 
-  const renderFramePreview = (opts?: { compact?: boolean }) => (
-    <div className="relative">
-      {swapping && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-white/80 backdrop-blur-[1px]">
-          <div className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#302D2B] shadow-md ring-1 ring-[#EAE8E5]">
-            <Loader2 className="h-4 w-4 animate-spin text-[#C65137]" />
-            กำลังสลับตำแหน่งรูป...
+  const renderFramePreview = (opts?: { compact?: boolean }) => {
+    const singleSlotUpload =
+      isSingleSlotProduct && slots[0] ? uploadsBySlotId.get(slots[0].id) : undefined;
+    const autoSingleOrientation: 'landscape' | 'portrait' =
+      singleSlotUpload?.width &&
+      singleSlotUpload?.height &&
+      singleSlotUpload.width > singleSlotUpload.height * 1.03
+        ? 'landscape'
+        : 'portrait';
+    const currentSingleOrientation: 'landscape' | 'portrait' =
+      fieldValues.frame_orientation === 'landscape'
+        ? 'landscape'
+        : fieldValues.frame_orientation === 'portrait'
+          ? 'portrait'
+          : autoSingleOrientation;
+
+    return (
+      <div className="relative space-y-2.5">
+        {swapping && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-white/80 backdrop-blur-[1px]">
+            <div className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#302D2B] shadow-md ring-1 ring-[#EAE8E5]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#C65137]" />
+              กำลังสลับตำแหน่งรูป...
+            </div>
           </div>
-        </div>
-      )}
-      <SlotGrid
-        product={product}
-        slots={slots}
-        uploadsBySlotId={uploadsBySlotId}
-        duplicateHashes={duplicateHashes}
-        fieldValues={fieldValues}
-        selectedVariant={selectedVariant}
-        readOnly={readOnly}
-        swapSourceSlotId={swapSourceSlotId}
-        onSelectSlot={onSelectSlot}
-        showSampleGuideWhenEmpty={!readOnly && step === 1 && isGridRing}
-        slotUploadStatus={slotUploadStatus}
-        onExpandPreview={opts?.compact ? undefined : () => setShowZoomModal(true)}
-        showMockupDisclaimer
-      />
-    </div>
-  );
+        )}
+        <SlotGrid
+          product={product}
+          slots={slots}
+          uploadsBySlotId={uploadsBySlotId}
+          duplicateHashes={duplicateHashes}
+          fieldValues={fieldValues}
+          selectedVariant={selectedVariant}
+          readOnly={readOnly}
+          swapSourceSlotId={swapSourceSlotId}
+          onSelectSlot={onSelectSlot}
+          showSampleGuideWhenEmpty={!readOnly && step === 1 && isGridRing}
+          slotUploadStatus={slotUploadStatus}
+          onExpandPreview={opts?.compact ? undefined : () => setShowZoomModal(true)}
+          showMockupDisclaimer
+        />
+        {isSingleSlotProduct && !opts?.compact && !readOnly && (
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+            <span className="text-[11px] font-semibold text-[#78726D]">แนวกรอบ:</span>
+            <div className="inline-flex rounded-full border border-[#EAE8E5] bg-[#FAF9F7] p-0.5">
+              <button
+                type="button"
+                onClick={() => onChangeField('frame_orientation', 'portrait')}
+                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition ${
+                  currentSingleOrientation === 'portrait'
+                    ? 'bg-[#302D2B] text-white shadow-xs'
+                    : 'text-[#5A544F] hover:text-[#302D2B]'
+                }`}
+              >
+                <span className="inline-block h-3.5 w-2.5 rounded-[2px] border border-current" />
+                แนวตั้ง
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeField('frame_orientation', 'landscape')}
+                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition ${
+                  currentSingleOrientation === 'landscape'
+                    ? 'bg-[#302D2B] text-white shadow-xs'
+                    : 'text-[#5A544F] hover:text-[#302D2B]'
+                }`}
+              >
+                <span className="inline-block h-2.5 w-3.5 rounded-[2px] border border-current" />
+                แนวนอน
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-4 pb-32 lg:pb-12">
