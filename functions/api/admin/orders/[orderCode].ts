@@ -398,6 +398,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
       }
     } else {
       updates.status = body.status;
+      if (body.status === 'SUBMITTED' && !currentOrder.submitted_at) {
+        updates.submitted_at = new Date().toISOString();
+      }
       if (body.status === 'SHIPPED') {
         updates.shipped_at = new Date().toISOString();
       }
@@ -684,6 +687,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
             } else {
               delete sibFv.status_override;
               sibUpdates.status = body.status;
+              if (body.status === 'SUBMITTED') {
+                sibUpdates.submitted_at = new Date().toISOString();
+              }
               if (body.status === 'SHIPPED') sibUpdates.shipped_at = new Date().toISOString();
             }
           }

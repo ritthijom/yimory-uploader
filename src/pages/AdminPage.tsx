@@ -833,7 +833,14 @@ export function AdminPage() {
       });
       setOrders((prev) =>
         prev.map((item) =>
-          item.order_code === orderCode ? { ...item, status: order.status } : item,
+          item.order_code === orderCode
+            ? {
+                ...item,
+                status: order.status,
+                submitted_at: order.submitted_at ?? item.submitted_at,
+                shipped_at: order.shipped_at ?? item.shipped_at,
+              }
+            : item,
         ),
       );
       if (prevStatus && prevStatus !== order.status) {

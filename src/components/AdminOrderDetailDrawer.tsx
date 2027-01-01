@@ -159,6 +159,7 @@ export function AdminOrderDetailDrawer({
 
   // Double-tap guard for quick status transitions
   const [quickStatusBusy, setQuickStatusBusy] = useState(false);
+  const [confirmAdminSubmitNoPhotos, setConfirmAdminSubmitNoPhotos] = useState(false);
 
   // Phase 2: Proof upload state
   const proofInputRef = useRef<HTMLInputElement | null>(null);
@@ -284,13 +285,38 @@ export function AdminOrderDetailDrawer({
     setError(null);
     try {
       await onStatusChange(orderCode, next);
-      setDetail((prev) => (prev ? { ...prev, order: { ...prev.order, status: next } } : prev));
+      const nowIso = new Date().toISOString();
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              order: {
+                ...prev.order,
+                status: next,
+                ...(next === 'SUBMITTED' && !prev.order.submitted_at ? { submitted_at: nowIso } : {}),
+              },
+            }
+          : prev,
+      );
+      setConfirmAdminSubmitNoPhotos(false);
       showSuccessToast(toastLabel ?? `เปลี่ยนสถานะเป็น “${ORDER_STATUS_META[next].label}” แล้ว`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'เปลี่ยนสถานะไม่สำเร็จ กรุณาลองใหม่');
     } finally {
       setQuickStatusBusy(false);
     }
+  };
+
+  const handleAdminSubmitOnBehalf = () => {
+    if (updatingStatus || quickStatusBusy) return;
+    if (totalExportUploads === 0 && !confirmAdminSubmitNoPhotos) {
+      setConfirmAdminSubmitNoPhotos(true);
+      return;
+    }
+    void handleSafeStatusUpdate(
+      'SUBMITTED',
+      'ยืนยันส่งออเดอร์แทนลูกค้าเรียบร้อย (เปลี่ยนเป็น “ส่งรูปแล้ว”)',
+    );
   };
 
   const handleCopyTextForDesigner = async () => {
@@ -973,7 +999,7 @@ export function AdminOrderDetailDrawer({
               {/* 1. Status-Driven Primary Action Card */}
               <div className="rounded-2xl border border-[#EAE8E5] bg-white p-4">
                 <div className="flex flex-wrap items-center gap-2">
-                  {/* รอโอนเงิน -> ยืนยันรับโอนแล้ว (สลับไป รอส่งรูป หรือ ส่งรูปแล้ว ตามรูปที่มี) */}
+                  {/* รอโอนเงิน -> ยืนยันรับโอนแล้ว หรือ ยืนยันส่งออเดอร์แทนลูกค้า */}
                   {detail.order.status === 'PENDING_PAYMENT' && (
                     <div className="w-full space-y-2.5">
                       <div className="flex items-center justify-between gap-2 rounded-xl border border-[#FF5500]/35 bg-[#FFF3EC] px-3.5 py-2.5 text-xs font-semibold text-[#C73F00]">
@@ -1002,30 +1028,98 @@ export function AdminOrderDetailDrawer({
                           ? 'ยืนยันรับโอนแล้ว → ส่งรูปแล้ว'
                           : 'ยืนยันรับโอนแล้ว → รอส่งรูป'}
                       </button>
+                      <button
+                        type="button"
+                        disabled={updatingStatus || quickStatusBusy}
+                        onClick={handleAdminSubmitOnBehalf}
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#1E7E52]/40 bg-[#E5F6ED]/70 px-4 text-xs font-bold text-[#146145] transition hover:bg-[#1E7E52] hover:text-white active:scale-[0.98] disabled:opacity-50"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        ยืนยันส่งออเดอร์แทนลูกค้า
+                        {totalExportUploads > 0 ? ` (${totalExportUploads} รูป)` : ''}
+                      </button>
                     </div>
                   )}
 
-                  {/* รอรูป -> คัดลอกลิงก์อัปโหลดของงานนี้ */}
+                  {/* รอรูป -> ยืนยันส่งออเดอร์แทนลูกค้า + คัดลอกลิงก์อัปโหลด */}
                   {detail.order.status === 'PENDING_UPLOAD' && (
-                    <button
-                      type="button"
-                      disabled={!uploadLinkPath || !onCopyUploadLink}
-                      onClick={() => void handleTriggerCopyLink()}
-                      className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-[#C65137] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#AE422A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      {copiedLink ? (
-                        <>
-                          <Check className="h-4 w-4" />
-                          คัดลอกลิงก์อัปโหลดแล้ว
-                        </>
-                      ) : (
-                        <>
-                          <Link2 className="h-4 w-4" />
-                          {uploadLinkPath ? 'คัดลอกลิงก์อัปโหลดของงานนี้' : 'ไม่มีลิงก์อัปโหลด'}
-                        </>
-                      )}
-                    </button>
+                    <div className="w-full space-y-2">
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={updatingStatus || quickStatusBusy}
+                          onClick={handleAdminSubmitOnBehalf}
+                          className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-[#1E7E52] px-4 text-sm font-bold text-white shadow-sm transition hover:bg-[#176441] active:scale-[0.98] disabled:opacity-50"
+                        >
+                          <Send className="h-4 w-4" />
+                          ยืนยันส่งออเดอร์แทนลูกค้า
+                          {totalExportUploads > 0 ? ` (${totalExportUploads} รูป)` : ''}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!uploadLinkPath || !onCopyUploadLink}
+                          onClick={() => void handleTriggerCopyLink()}
+                          className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full border border-[#EAE8E5] bg-white px-4 text-sm font-semibold text-[#302D2B] transition hover:bg-[#F7F6F4] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          {copiedLink ? (
+                            <>
+                              <Check className="h-4 w-4 text-[#146145]" />
+                              คัดลอกแล้ว
+                            </>
+                          ) : (
+                            <>
+                              <Link2 className="h-4 w-4 text-[#C65137]" />
+                              ลิงก์ลูกค้า
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
                   )}
+
+                  {confirmAdminSubmitNoPhotos &&
+                    (detail.order.status === 'PENDING_UPLOAD' ||
+                      detail.order.status === 'PENDING_PAYMENT') && (
+                      <div className="mt-1 w-full rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2">
+                        <p className="font-semibold">
+                          ออเดอร์นี้ยังไม่ได้อัปโหลดรูปภาพในระบบ ยืนยันส่งออเดอร์แทนลูกค้าเลยหรือไม่?
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmAdminSubmitNoPhotos(false)}
+                            className="min-h-[36px] rounded-full border border-[#EAE8E5] bg-white px-3.5 text-xs font-semibold text-[#302D2B]"
+                          >
+                            ยกเลิก
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmAdminSubmitNoPhotos(false);
+                              adminMultiPhotoRef.current?.click();
+                            }}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#1E7E52]/40 bg-white px-3.5 text-xs font-bold text-[#146145]"
+                          >
+                            <ImagePlus className="h-3.5 w-3.5" />
+                            อัปโหลดรูปก่อน
+                          </button>
+                          <button
+                            type="button"
+                            disabled={updatingStatus || quickStatusBusy}
+                            onClick={() =>
+                              void handleSafeStatusUpdate(
+                                'SUBMITTED',
+                                'ยืนยันส่งออเดอร์แทนลูกค้าเรียบร้อย (เปลี่ยนเป็น “ส่งรูปแล้ว”)',
+                              )
+                            }
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#1E7E52] px-4 text-xs font-bold text-white hover:bg-[#176441] disabled:opacity-50"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            ยืนยันส่งออเดอร์เลย
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                   {/* ส่งรูปแล้ว -> ดาวน์โหลด ZIP + บันทึกเมื่อส่งแบบให้ลูกค้าตรวจแล้ว */}
                   {detail.order.status === 'SUBMITTED' && (
@@ -1969,6 +2063,25 @@ export function AdminOrderDetailDrawer({
                     onSelectSlot={(slot) => handleAdminSelectSlotForUpload(slot)}
                   />
                 )}
+
+                {(detail.order.status === 'PENDING_UPLOAD' ||
+                  detail.order.status === 'PENDING_PAYMENT') &&
+                  totalExportUploads > 0 && (
+                    <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C5E9D6] bg-[#E5F6ED]/75 px-3.5 py-2.5">
+                      <span className="text-xs font-semibold text-[#146145]">
+                        ลงรูปครบแล้ว ({totalExportUploads} รูป) — พร้อมส่งเข้าคิวออกแบบ
+                      </span>
+                      <button
+                        type="button"
+                        disabled={updatingStatus || quickStatusBusy}
+                        onClick={handleAdminSubmitOnBehalf}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#1E7E52] px-4 text-xs font-bold text-white shadow-xs transition hover:bg-[#176441] active:scale-95 disabled:opacity-50"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        ยืนยันส่งออเดอร์แทนลูกค้า
+                      </button>
+                    </div>
+                  )}
               </div>
 
               {/* 5. Variants & Custom Fields (Editable by Admin on behalf of customer) */}
