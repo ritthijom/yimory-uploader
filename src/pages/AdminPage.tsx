@@ -12,6 +12,7 @@ import {
   Link2,
   Loader2,
   LogOut,
+  Minus,
   MoreHorizontal,
   Package,
   Pencil,
@@ -147,16 +148,18 @@ function appendOpenExternalParam(urlStr: string): string {
 interface CreateOrderItemDraft {
   id: string;
   productId: string;
+  quantity: number;
   itemLabel: string;
   initialFrameCount: number;
   preselectVariants: boolean;
   selectedVariant: Record<string, string>;
 }
 
-function makeCreateItemDraft(productId: string): CreateOrderItemDraft {
+function makeCreateItemDraft(productId: string, quantity = 1): CreateOrderItemDraft {
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     productId,
+    quantity: Math.max(1, Math.min(20, quantity)),
     itemLabel: '',
     initialFrameCount: 2,
     preselectVariants: false,
@@ -577,11 +580,21 @@ export function AdminPage() {
         const frames = Math.max(2, Math.ceil((it.initialFrameCount || 2) / 2) * 2);
         sum += calculateFrame4x6Summary(frames, p).promoPrice;
       } else {
-        sum += resolveProductBasePrice(p);
+        const qty = Math.max(1, Math.min(20, it.quantity || 1));
+        sum += resolveProductBasePrice(p) * qty;
       }
     }
     return sum;
   }, [createItems, products]);
+
+  const totalCreatePieces = useMemo(
+    () =>
+      createItems.reduce((sum, it) => {
+        const p = products.find((prod) => prod.id === it.productId);
+        return sum + (isUnlimitedPairProduct(p) ? 1 : Math.max(1, Math.min(20, it.quantity || 1)));
+      }, 0),
+    [createItems, products],
+  );
 
   const effectiveCreateSubtotal = newEconSubtotalEdited ? newEconSubtotal : autoEstimatedSubtotal;
   const effectiveCreateGrandTotal = Math.max(
@@ -610,28 +623,11 @@ export function AdminPage() {
       {
         ...item,
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        quantity: 1,
         itemLabel: '',
         selectedVariant: { ...item.selectedVariant },
       },
     ]);
-  };
-
-  const handleSetSingleProductCount = (baseItem: CreateOrderItemDraft, count: number) => {
-    const safeCount = Math.max(1, Math.min(20, count));
-    const next: CreateOrderItemDraft[] = [];
-    for (let i = 0; i < safeCount; i++) {
-      next.push(
-        i === 0
-          ? { ...baseItem, itemLabel: safeCount > 1 && !baseItem.itemLabel ? 'ชิ้นที่ 1' : baseItem.itemLabel }
-          : {
-              ...baseItem,
-              id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-              itemLabel: `ชิ้นที่ ${i + 1}`,
-              selectedVariant: { ...baseItem.selectedVariant },
-            },
-      );
-    }
-    setCreateItems(next);
   };
 
   const handleRemoveCreateItem = (itemId: string) => {
@@ -656,36 +652,61 @@ export function AdminPage() {
     setCreating(true);
     setDashboardError(null);
     try {
-      const firstItem = validItems[0];
-      const firstProd = products.find((p) => p.id === firstItem.productId) ?? null;
+      // Expand each row by its quantity (e.g. รูปวาด+กรอบ 4x6 x2 -> 2 pieces in 1 link)
+      const expandedItems: Array<{
+        productId: string;
+        itemLabel?: string;
+        selectedVariant?: Record<string, string>;
+        initialFrameCount?: number;
+        productName: string;
+      }> = [];
+      for (const it of validItems) {
+        const p = products.find((prod) => prod.id === it.productId) ?? null;
+        const isUnlim = isUnlimitedPairProduct(p);
+        const qty = isUnlim ? 1 : Math.max(1, Math.min(20, it.quantity || 1));
+        const variantPayload = buildItemVariantPayload(it);
+        const cleanFrames = isUnlim
+          ? Math.max(2, Math.ceil((it.initialFrameCount || 2) / 2) * 2)
+          : undefined;
+        for (let q = 0; q < qty; q++) {
+          const baseLbl = it.itemLabel.trim();
+          const pieceLbl =
+            qty > 1
+              ? baseLbl
+                ? `${baseLbl} (${q + 1})`
+                : `ชิ้นที่ ${q + 1}`
+              : baseLbl || undefined;
+          expandedItems.push({
+            productId: it.productId,
+            itemLabel: pieceLbl,
+            selectedVariant: variantPayload,
+            initialFrameCount: cleanFrames,
+            productName: p?.name ?? 'กรอบรูปสั่งทำ',
+          });
+        }
+      }
 
+      const firstExpanded = expandedItems[0];
       const itemsPayload: CreateAdminOrderItemInput[] | undefined =
-        validItems.length >= 2
-          ? validItems.map((it) => {
-              const p = products.find((prod) => prod.id === it.productId) ?? null;
-              return {
-                productId: it.productId,
-                itemLabel: it.itemLabel.trim() || undefined,
-                selectedVariant: buildItemVariantPayload(it),
-                initialFrameCount: isUnlimitedPairProduct(p)
-                  ? Math.max(2, Math.ceil((it.initialFrameCount || 2) / 2) * 2)
-                  : undefined,
-              };
-            })
+        expandedItems.length >= 2
+          ? expandedItems.map((ex) => ({
+              productId: ex.productId,
+              itemLabel: ex.itemLabel,
+              selectedVariant: ex.selectedVariant,
+              initialFrameCount: ex.initialFrameCount,
+            }))
           : undefined;
 
       const res = await createAdminOrder(session.access_token, {
-        productId: firstItem.productId,
+        productId: firstExpanded.productId,
         items: itemsPayload,
         channel: newChannel,
         orderDate: newOrderDate || undefined,
         orderCode: newOrderCode.trim() || undefined,
         customerName: newCustomerName.trim() || undefined,
         externalRef: newExternalRef.trim() || undefined,
-        selectedVariant: buildItemVariantPayload(firstItem),
-        initialFrameCount: isUnlimitedPairProduct(firstProd)
-          ? Math.max(2, Math.ceil((firstItem.initialFrameCount || 2) / 2) * 2)
-          : undefined,
+        selectedVariant: firstExpanded.selectedVariant,
+        initialFrameCount: firstExpanded.initialFrameCount,
         initialStatus: newInitialStatus,
         customerNote: newCustomerNote.trim() || undefined,
         economics: {
@@ -702,27 +723,22 @@ export function AdminPage() {
       saveCachedLink(res.order.order_code, res.uploadPath);
       setCachedLinks((prev) => ({ ...prev, [res.order.order_code]: res.uploadPath }));
       const createdFrameCount =
-        validItems.length === 1 && isUnlimitedPairProduct(firstProd)
-          ? Math.max(2, Math.ceil((firstItem.initialFrameCount || 2) / 2) * 2)
+        expandedItems.length === 1 && firstExpanded.initialFrameCount
+          ? firstExpanded.initialFrameCount
           : null;
       const bundleSummaries =
-        validItems.length >= 2
-          ? validItems.map((it) => {
-              const p = products.find((prod) => prod.id === it.productId) ?? null;
-              return {
-                productName: p?.name ?? 'กรอบรูปสั่งทำ',
-                itemLabel: it.itemLabel.trim() || null,
-                frameCount: isUnlimitedPairProduct(p)
-                  ? Math.max(2, Math.ceil((it.initialFrameCount || 2) / 2) * 2)
-                  : null,
-              };
-            })
+        expandedItems.length >= 2
+          ? expandedItems.map((ex) => ({
+              productName: ex.productName,
+              itemLabel: ex.itemLabel ?? null,
+              frameCount: ex.initialFrameCount ?? null,
+            }))
           : undefined;
 
       setCreatedLink({
         orderCode: res.order.order_code,
         customerName: res.order.customer_name,
-        productName: firstProd?.name ?? null,
+        productName: firstExpanded.productName ?? null,
         frameCount: createdFrameCount,
         bundleItems: bundleSummaries,
         fullUrl,
@@ -739,7 +755,7 @@ export function AdminPage() {
       setNewEconDiscount(0);
       setNewEconCodFee(0);
       setNewEconPaymentMethod('TRANSFER');
-      setCreateItems([makeCreateItemDraft(products[0]?.id ?? firstItem.productId)]);
+      setCreateItems([makeCreateItemDraft(products[0]?.id ?? firstExpanded.productId)]);
       await loadDashboardData();
       setShowCreateModal(false);
     } catch (err) {
@@ -1094,16 +1110,11 @@ export function AdminPage() {
         const qty = Math.max(1, Math.min(20, Math.round(bi.qty || 1)));
         if (isUnlimitedPairProduct(matched)) {
           expanded.push({
-            ...makeCreateItemDraft(matched.id),
+            ...makeCreateItemDraft(matched.id, 1),
             initialFrameCount: Math.max(2, qty * 2),
           });
         } else {
-          for (let q = 0; q < qty; q++) {
-            expanded.push({
-              ...makeCreateItemDraft(matched.id),
-              itemLabel: qty > 1 ? `ชิ้นที่ ${q + 1}` : '',
-            });
-          }
+          expanded.push(makeCreateItemDraft(matched.id, qty));
         }
       }
       if (expanded.length > 0) {
@@ -2381,7 +2392,7 @@ export function AdminPage() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-bold text-[#302D2B]">
-                    รายการชิ้นงานในออเดอร์ ({createItems.length} ชิ้น)
+                    รายการชิ้นงานในออเดอร์ (รวม {totalCreatePieces} ชิ้น)
                   </label>
                   <button
                     type="button"
@@ -2455,26 +2466,64 @@ export function AdminPage() {
                         }))}
                       />
 
-                      {createItems.length === 1 && !isUnlim && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FAF9F7] px-3 py-2">
-                          <span className="text-xs font-semibold text-[#5A544F]">
-                            จำนวนชิ้นงาน (1 รูปต่อชิ้น):
-                          </span>
+                      {!isUnlim && (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#EAE8E5] bg-[#FAF9F7] px-3 py-2">
+                          <div>
+                            <span className="text-xs font-bold text-[#302D2B]">จำนวน (ชิ้น)</span>
+                            <p className="text-[10.5px] text-[#78726D]">
+                              1 ชิ้น = 1 ชุดรูป · ลูกค้าเพิ่มเองข้างในได้อีก
+                            </p>
+                          </div>
                           <div className="flex items-center gap-1.5">
-                            {[1, 2, 3, 4].map((cnt) => (
-                              <button
-                                key={cnt}
-                                type="button"
-                                onClick={() => handleSetSingleProductCount(item, cnt)}
-                                className={`min-h-[32px] min-w-[36px] rounded-full border px-2.5 text-xs font-bold transition active:scale-95 ${
-                                  cnt === 1
-                                    ? 'border-[#302D2B] bg-[#302D2B] text-white'
-                                    : 'border-[#EAE8E5] bg-white text-[#302D2B] hover:border-[#C65137] hover:text-[#C65137]'
-                                }`}
-                              >
-                                {cnt} ชิ้น
-                              </button>
-                            ))}
+                            <button
+                              type="button"
+                              aria-label="ลดจำนวน"
+                              disabled={(item.quantity || 1) <= 1}
+                              onClick={() =>
+                                updateCreateItem(item.id, (cur) => ({
+                                  ...cur,
+                                  quantity: Math.max(1, (cur.quantity || 1) - 1),
+                                }))
+                              }
+                              className="flex h-9 w-9 items-center justify-center rounded-full border border-[#EAE8E5] bg-white text-[#302D2B] transition hover:border-[#C65137] active:scale-95 disabled:opacity-35"
+                            >
+                              <Minus className="h-4 w-4" />
+                            </button>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              pattern="[0-9]*"
+                              aria-label="จำนวนชิ้น"
+                              value={item.quantity === 0 ? '' : String(item.quantity)}
+                              onChange={(e) => {
+                                const d = e.target.value.replace(/\D/g, '');
+                                updateCreateItem(item.id, (cur) => ({
+                                  ...cur,
+                                  quantity: d ? Math.min(20, parseInt(d, 10)) : 0,
+                                }));
+                              }}
+                              onBlur={() =>
+                                updateCreateItem(item.id, (cur) => ({
+                                  ...cur,
+                                  quantity: Math.max(1, Math.min(20, cur.quantity || 1)),
+                                }))
+                              }
+                              className="input-minimal h-9 w-12 bg-white py-1 text-center text-sm font-bold tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              aria-label="เพิ่มจำนวน"
+                              disabled={(item.quantity || 1) >= 20}
+                              onClick={() =>
+                                updateCreateItem(item.id, (cur) => ({
+                                  ...cur,
+                                  quantity: Math.min(20, (cur.quantity || 1) + 1),
+                                }))
+                              }
+                              className="flex h-9 w-9 items-center justify-center rounded-full border border-[#C65137]/40 bg-[#FDF6F4] text-[#C65137] transition hover:bg-[#C65137] hover:text-white active:scale-95 disabled:opacity-35"
+                            >
+                              <Plus className="h-4 w-4" />
+                            </button>
                           </div>
                         </div>
                       )}
@@ -2907,8 +2956,8 @@ export function AdminPage() {
                     <Loader2 className="h-4 w-4 animate-spin" />
                     กำลังสร้างออเดอร์...
                   </>
-                ) : createItems.length >= 2 ? (
-                  `สร้างออเดอร์รวม ${createItems.length} ชิ้น (ลิงก์เดียว)`
+                ) : totalCreatePieces >= 2 ? (
+                  `สร้างออเดอร์รวม ${totalCreatePieces} ชิ้น (ลิงก์เดียว)`
                 ) : (
                   'สร้างออเดอร์และสร้างลิงก์ส่งรูป'
                 )}

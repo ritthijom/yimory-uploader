@@ -8,6 +8,7 @@ import {
   Loader2,
   MapPin,
   Pencil,
+  Plus,
   Send,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -86,6 +87,8 @@ interface CustomerBundleHubProps {
   onUploadDeleted: (itemOrderCode: string, slotId: string) => void;
   onClearedAllUploads: (itemOrderCode: string) => void;
   onConfirmSubmitBundle: (allowIncomplete: boolean) => void;
+  addingItem?: boolean;
+  onAddMoreItem?: (productId?: string) => Promise<void>;
 }
 
 function getItemCompletionStatus(item: BundleItemState): {
@@ -155,6 +158,8 @@ export function CustomerBundleHub({
   onUploadDeleted,
   onClearedAllUploads,
   onConfirmSubmitBundle,
+  addingItem = false,
+  onAddMoreItem,
 }: CustomerBundleHubProps) {
   const [stage, setStage] = useState<HubStage>(readOnly ? 'review' : 'items');
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -535,6 +540,64 @@ export function CustomerBundleHub({
                 );
               })}
             </div>
+
+            {!readOnly && onAddMoreItem && items.length < 20 && (
+              <div className="border-t border-[#EAE8E5] bg-[#FAF9F7] px-4 py-3 sm:px-5">
+                {(() => {
+                  const uniqueProds = Array.from(
+                    new Map(items.map((it) => [it.payload.product.id, it.payload.product])).values(),
+                  );
+                  if (uniqueProds.length === 1) {
+                    const p = uniqueProds[0];
+                    return (
+                      <button
+                        type="button"
+                        disabled={addingItem}
+                        onClick={() => void onAddMoreItem(p.id)}
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#C65137]/55 bg-white px-4 text-xs font-bold text-[#C65137] transition hover:bg-[#FDF6F4] active:scale-[0.99] disabled:opacity-50"
+                      >
+                        {addingItem ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            กำลังเพิ่มชิ้นงาน...
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="h-4 w-4" />
+                            เพิ่ม {getShortProductName(p.name)} อีก 1 ชิ้น
+                          </>
+                        )}
+                      </button>
+                    );
+                  }
+                  return (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-semibold text-[#78726D]">
+                        ต้องการสั่งเพิ่มในลิงก์นี้? แตะเลือกแบบที่ต้องการเพิ่ม:
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {uniqueProds.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            disabled={addingItem}
+                            onClick={() => void onAddMoreItem(p.id)}
+                            className="inline-flex min-h-[38px] items-center gap-1 rounded-full border border-dashed border-[#C65137]/55 bg-white px-3 text-xs font-bold text-[#C65137] hover:bg-[#FDF6F4] disabled:opacity-50"
+                          >
+                            {addingItem ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Plus className="h-3.5 w-3.5" />
+                            )}
+                            เพิ่ม {getShortProductName(p.name)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
           </div>
 
           <div className="hidden justify-end lg:flex">

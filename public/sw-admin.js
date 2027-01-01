@@ -13,5 +13,9 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) {
     return;
   }
+  if (event.request.mode === 'navigate') {
+    event.respondWith(fetch(event.request, { cache: 'no-cache' }));
+    return;
+  }
   event.respondWith(fetch(event.request));
 });

@@ -171,6 +171,18 @@ export function ensureOrderSlots(
   });
 }
 
+export function addCustomerOrderItem(
+  orderCode: string,
+  token: string,
+  payload?: { productId?: string; itemLabel?: string },
+): Promise<{ addedOrderCode: string; bundleTotal: number }> {
+  return requestJson(`/api/orders/${encodeURIComponent(orderCode)}/add-item`, {
+    method: 'POST',
+    headers: customerHeaders(token, true),
+    body: JSON.stringify(payload ?? {}),
+  });
+}
+
 export function submitCustomerOrder(
   orderCode: string,
   token: string,

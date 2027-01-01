@@ -6,7 +6,9 @@ import {
   Copy,
   ExternalLink,
   HelpCircle,
+  Loader2,
   MessageCircle,
+  Plus,
   Sparkles,
   Truck,
   X,
@@ -24,6 +26,7 @@ import { UploadModal } from '../components/UploadModal';
 import { YimoryLoader } from '../components/YimoryLoader';
 import { YimoryLogo } from '../components/YimoryLogo';
 import {
+  addCustomerOrderItem,
   fetchCustomerOrder,
   patchCustomerOrder,
   submitCustomerOrder,
@@ -110,6 +113,7 @@ export function OrderUploadPage() {
   const [swapping, setSwapping] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [addingExtraItem, setAddingExtraItem] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
@@ -445,6 +449,26 @@ export function OrderUploadPage() {
     }
 
     setActiveBundleSlotTarget({ itemOrderCode, slot });
+  };
+
+  const handleCustomerAddItem = async (productId?: string) => {
+    if (!orderCode || !token || readOnly || addingExtraItem) return;
+    setAddingExtraItem(true);
+    setSubmitError(null);
+    try {
+      await flushAllBundleSaves();
+      await addCustomerOrderItem(orderCode, token, { productId });
+      const refreshed = await fetchCustomerOrder(orderCode, token);
+      setPayload(refreshed);
+      setUploads(refreshed.uploads);
+      if (refreshed.bundle_items && refreshed.bundle_items.length >= 2) {
+        setBundleItemsState(refreshed.bundle_items.map(buildInitialBundleItemState));
+      }
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'ไม่สามารถเพิ่มชิ้นงานได้ กรุณาลองอีกครั้ง');
+    } finally {
+      setAddingExtraItem(false);
+    }
   };
 
   const performBundleSubmit = async (allowIncomplete: boolean) => {
@@ -892,6 +916,8 @@ export function OrderUploadPage() {
               if (submitting || totalBundleUploads === 0) return;
               void performBundleSubmit(allowIncomplete);
             }}
+            addingItem={addingExtraItem}
+            onAddMoreItem={handleCustomerAddItem}
           />
         ) : isUnlimitedPairs ? (
           <div className="mx-auto max-w-2xl relative">
@@ -942,46 +968,74 @@ export function OrderUploadPage() {
             />
           </div>
         ) : (
-          <FirstYear12mWizard
-            orderCode={order.order_code}
-            token={token}
-            product={product}
-            slots={slots}
-            fields={fields}
-            uploads={uploads}
-            uploadsBySlotId={uploadsBySlotId}
-            duplicateHashes={duplicateHashes}
-            selectedVariant={selectedVariant}
-            fieldValues={fieldValues}
-            readOnly={readOnly}
-            saveState={saveState}
-            swapSourceSlotId={swapSourceSlotId}
-            swapping={swapping}
-            submitting={submitting}
-            submitError={submitError}
-            onRetrySave={() => void flushAutoSave()}
-            onRefreshOrder={reloadCustomerOrder}
-            onSelectSlot={(slot) => void handleSelectSlot(slot)}
-            onCancelSwap={() => setSwapSourceSlotId(null)}
-            onChangeVariant={handleChangeVariant}
-            onChangeVariantsBatch={handleChangeVariantsBatch}
-            onChangeField={handleChangeField}
-            onChangeFieldsBatch={handleChangeFieldsBatch}
-            onBatchUploaded={(newUploads) => {
-              setUploads((prev) => {
-                const nextMap = new Map(prev.map((u) => [u.slot_id, u]));
-                for (const u of newUploads) {
-                  nextMap.set(u.slot_id, u);
-                }
-                return Array.from(nextMap.values());
-              });
-            }}
-            onClearedAllUploads={() => setUploads([])}
-            onConfirmSubmit={(allowIncomplete) => {
-              if (submitting || uploads.length === 0) return;
-              void performSubmit(allowIncomplete);
-            }}
-          />
+          <div className="space-y-4">
+            <FirstYear12mWizard
+              orderCode={order.order_code}
+              token={token}
+              product={product}
+              slots={slots}
+              fields={fields}
+              uploads={uploads}
+              uploadsBySlotId={uploadsBySlotId}
+              duplicateHashes={duplicateHashes}
+              selectedVariant={selectedVariant}
+              fieldValues={fieldValues}
+              readOnly={readOnly}
+              saveState={saveState}
+              swapSourceSlotId={swapSourceSlotId}
+              swapping={swapping}
+              submitting={submitting}
+              submitError={submitError}
+              onRetrySave={() => void flushAutoSave()}
+              onRefreshOrder={reloadCustomerOrder}
+              onSelectSlot={(slot) => void handleSelectSlot(slot)}
+              onCancelSwap={() => setSwapSourceSlotId(null)}
+              onChangeVariant={handleChangeVariant}
+              onChangeVariantsBatch={handleChangeVariantsBatch}
+              onChangeField={handleChangeField}
+              onChangeFieldsBatch={handleChangeFieldsBatch}
+              onBatchUploaded={(newUploads) => {
+                setUploads((prev) => {
+                  const nextMap = new Map(prev.map((u) => [u.slot_id, u]));
+                  for (const u of newUploads) {
+                    nextMap.set(u.slot_id, u);
+                  }
+                  return Array.from(nextMap.values());
+                });
+              }}
+              onClearedAllUploads={() => setUploads([])}
+              onConfirmSubmit={(allowIncomplete) => {
+                if (submitting || uploads.length === 0) return;
+                void performSubmit(allowIncomplete);
+              }}
+            />
+
+            {!readOnly && (
+              <div className="mx-auto max-w-2xl rounded-2xl border border-dashed border-[#C65137]/40 bg-[#FDF6F4]/60 p-3.5 text-center">
+                <p className="text-xs font-semibold text-[#5A544F]">
+                  ต้องการทำ {product.name} เพิ่มอีกชิ้นในออเดอร์เดียวกัน?
+                </p>
+                <button
+                  type="button"
+                  disabled={addingExtraItem}
+                  onClick={() => void handleCustomerAddItem(product.id)}
+                  className="mt-2 inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full border border-[#C65137]/50 bg-white px-4 text-xs font-bold text-[#C65137] shadow-xs transition hover:bg-[#C65137] hover:text-white active:scale-95 disabled:opacity-50"
+                >
+                  {addingExtraItem ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      กำลังเพิ่มชิ้นงาน...
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-3.5 w-3.5" />
+                      เพิ่มอีก 1 ชิ้นในลิงก์นี้
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </main>
 
@@ -1268,6 +1322,8 @@ export function OrderUploadPage() {
               if (submitting || totalBundleUploads === 0) return;
               void performBundleSubmit(allowIncomplete);
             }}
+            addingItem={addingExtraItem}
+            onAddMoreItem={handleCustomerAddItem}
           />
         ) : isUnlimitedPairs ? (
                   <>
