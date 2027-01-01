@@ -25,6 +25,11 @@ import {
   requestAdminProofUploadUrl,
 } from '../lib/api';
 import {
+  extractOrderRecordEconomics,
+  toEconomicsFieldValues,
+  type OrderPaymentMethod,
+} from '../lib/economics';
+import {
   getFrameImageStyle,
   isCropModified,
   resolveFrameTransform,
@@ -99,6 +104,7 @@ interface AdminOrderDetailDrawerProps {
   onStatusChange: (orderCode: string, nextStatus: OrderStatus) => Promise<void>;
   onExportZip: (orderCode: string) => Promise<void>;
   onDeleted: (orderCode: string, mode: 'files_only' | 'full') => void;
+  onEconomicsUpdated?: (orderCode: string, mergedFieldValues: Record<string, string>) => void;
 }
 
 export function AdminOrderDetailDrawer({
@@ -113,6 +119,7 @@ export function AdminOrderDetailDrawer({
   onStatusChange,
   onExportZip,
   onDeleted,
+  onEconomicsUpdated,
 }: AdminOrderDetailDrawerProps) {
   const [activeCode, setActiveCode] = useState(orderCode);
   const [detail, setDetail] = useState<CustomerOrderPayload | null>(null);
@@ -150,6 +157,14 @@ export function AdminOrderDetailDrawer({
   const [deleteModeConfirm, setDeleteModeConfirm] = useState<'files_only' | 'full' | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // Order economics editor (lightweight revenue tracking)
+  const [editingEcon, setEditingEcon] = useState(false);
+  const [econSubtotal, setEconSubtotal] = useState<number>(0);
+  const [econShipping, setEconShipping] = useState<number>(0);
+  const [econDiscount, setEconDiscount] = useState<number>(0);
+  const [econPaymentMethod, setEconPaymentMethod] = useState<OrderPaymentMethod>('TRANSFER');
+  const [savingEcon, setSavingEcon] = useState(false);
 
   // Lock background scroll without losing scroll position when closing
   useEffect(() => {
@@ -465,6 +480,63 @@ export function AdminOrderDetailDrawer({
   const totalExportUploads = isBundle
     ? bundleSiblings.reduce((sum, s) => sum + s.upload_count, 0)
     : (detail?.uploads.length ?? 0);
+
+  const resolvedEcon = useMemo(() => {
+    if (!detail) return null;
+    return extractOrderRecordEconomics(
+      detail.order,
+      detail.product,
+      detail.uploads.length,
+      Math.max(1, bundleSiblings.length),
+    );
+  }, [detail, bundleSiblings.length]);
+
+  const openEconEditor = () => {
+    if (!resolvedEcon) return;
+    setEconSubtotal(resolvedEcon.subtotal);
+    setEconShipping(resolvedEcon.shippingFee);
+    setEconDiscount(resolvedEcon.discount);
+    setEconPaymentMethod(resolvedEcon.paymentMethod);
+    setEditingEcon(true);
+  };
+
+  const handleSaveEconomics = async () => {
+    if (savingEcon) return;
+    setSavingEcon(true);
+    setError(null);
+    try {
+      const grandTotal = Math.max(0, econSubtotal + econShipping - econDiscount);
+      const econFields = toEconomicsFieldValues({
+        subtotal: econSubtotal,
+        shippingFee: econShipping,
+        discount: econDiscount,
+        codFee: 0,
+        grandTotal,
+        paymentMethod: econPaymentMethod,
+      });
+      const { order } = await patchAdminOrder(jwt, orderCode, {
+        field_values: econFields,
+      });
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              order: {
+                ...prev.order,
+                field_values: { ...(prev.order.field_values ?? {}), ...econFields },
+              },
+            }
+          : prev,
+      );
+      onEconomicsUpdated?.(orderCode, order.field_values ?? econFields);
+      setEditingEcon(false);
+      showSuccessToast(`บันทึกยอดขายจริง ฿${grandTotal.toLocaleString('th-TH')} แล้ว`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'บันทึกยอดขายไม่สำเร็จ');
+    } finally {
+      setSavingEcon(false);
+    }
+  };
 
   const hasShippingInfo = Boolean(
     detail?.order.field_values?.shipping_name ||
@@ -970,6 +1042,124 @@ export function AdminOrderDetailDrawer({
                     }))}
                   />
                 </div>
+
+                {/* Order Economics (Revenue Summary + Inline Edit) */}
+                {resolvedEcon && (
+                  <div className="rounded-xl border border-[#EAE8E5] bg-[#FAF9F7] p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] font-semibold text-[#78726D]">
+                          ยอดขายออเดอร์ (สถิติ)
+                        </span>
+                        <div className="mt-0.5 flex items-center gap-2">
+                          <span className="text-base font-bold text-[#302D2B] tabular-nums">
+                            ฿{resolvedEcon.grandTotal.toLocaleString('th-TH')}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              resolvedEcon.source === 'recorded'
+                                ? 'bg-[#E5F6ED] text-[#146145]'
+                                : 'bg-[#FDF3DD] text-[#835611]'
+                            }`}
+                          >
+                            {resolvedEcon.source === 'recorded' ? 'บันทึกจริง' : 'ประมาณการ'}
+                          </span>
+                          <span className="text-[11px] text-[#78726D]">
+                            {resolvedEcon.paymentMethod === 'COD' ? 'COD' : 'โอนเงิน'}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => (editingEcon ? setEditingEcon(false) : openEconEditor())}
+                        className="min-h-[34px] rounded-full border border-[#EAE8E5] bg-white px-3 text-[11px] font-semibold text-[#302D2B] hover:border-[#C65137] hover:text-[#C65137]"
+                      >
+                        {editingEcon ? 'ยกเลิก' : 'แก้ยอดจริง'}
+                      </button>
+                    </div>
+
+                    {editingEcon && (
+                      <div className="mt-3 space-y-2.5 border-t border-[#EAE8E5] pt-3">
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <label className="mb-1 block text-[10.5px] font-semibold text-[#78726D]">
+                              ราคาสินค้า
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={econSubtotal === 0 ? '' : String(econSubtotal)}
+                              onChange={(e) =>
+                                setEconSubtotal(parseInt(e.target.value.replace(/\D/g, ''), 10) || 0)
+                              }
+                              className="input-minimal bg-white py-1.5 text-right text-xs font-bold tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-[10.5px] font-semibold text-[#78726D]">
+                              ค่าส่ง
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={econShipping === 0 ? '' : String(econShipping)}
+                              onChange={(e) =>
+                                setEconShipping(parseInt(e.target.value.replace(/\D/g, ''), 10) || 0)
+                              }
+                              className="input-minimal bg-white py-1.5 text-right text-xs font-bold tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-[10.5px] font-semibold text-[#78726D]">
+                              ส่วนลด
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={econDiscount === 0 ? '' : String(econDiscount)}
+                              onChange={(e) =>
+                                setEconDiscount(parseInt(e.target.value.replace(/\D/g, ''), 10) || 0)
+                              }
+                              className="input-minimal bg-white py-1.5 text-right text-xs font-bold tabular-nums"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="inline-flex rounded-full border border-[#EAE8E5] bg-white p-0.5">
+                            {(['TRANSFER', 'COD'] as const).map((pm) => (
+                              <button
+                                key={pm}
+                                type="button"
+                                onClick={() => setEconPaymentMethod(pm)}
+                                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                                  econPaymentMethod === pm
+                                    ? 'bg-[#302D2B] text-white'
+                                    : 'text-[#78726D]'
+                                }`}
+                              >
+                                {pm === 'COD' ? 'COD' : 'โอนเงิน'}
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={savingEcon}
+                            onClick={() => void handleSaveEconomics()}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#C65137] px-4 text-xs font-bold text-white hover:bg-[#AE422A] disabled:opacity-50"
+                          >
+                            {savingEcon ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Check className="h-3.5 w-3.5" />
+                            )}
+                            บันทึกยอด ฿
+                            {Math.max(0, econSubtotal + econShipping - econDiscount).toLocaleString('th-TH')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* 3. Collapsible "ข้อมูลจัดส่ง" (พับไว้เป็นค่าเริ่มต้นตามสเปก) */}

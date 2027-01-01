@@ -1,5 +1,6 @@
 import type { Session } from '@supabase/supabase-js';
 import {
+  BarChart3,
   Bell,
   Check,
   ChevronDown,
@@ -34,6 +35,7 @@ import {
   type OrderSortOption,
 } from '../components/AdminOrdersFilterSheet';
 import { AdminProductVariantsModal } from '../components/AdminProductVariantsModal';
+import { AdminStatsView } from '../components/AdminStatsView';
 import { AdminWatermarkToolModal } from '../components/AdminWatermarkToolModal';
 import { AnimatedCheckmark } from '../components/AnimatedCheckmark';
 import { ProductSymbolIcon, getShortProductName } from '../components/ProductSymbolIcon';
@@ -50,6 +52,7 @@ import {
   type CreateAdminOrderItemInput,
 } from '../lib/api';
 import type { BillItem } from '../lib/bill';
+import type { OrderEconomicsInput, OrderPaymentMethod } from '../lib/economics';
 import { exportOrderAsZip } from '../lib/imageUtils';
 import {
   calculateFrame4x6Summary,
@@ -316,7 +319,7 @@ export function AdminPage() {
   const [desktopRowMenuId, setDesktopRowMenuId] = useState<string | null>(null);
 
   // Main Admin Tabs & Modals
-  const [activeTab, setActiveTab] = useState<'orders' | 'bill'>('orders');
+  const [activeTab, setActiveTab] = useState<'orders' | 'bill' | 'stats'>('orders');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showVariantsModal, setShowVariantsModal] = useState(false);
   const [showWatermarkModal, setShowWatermarkModal] = useState(false);
@@ -333,6 +336,12 @@ export function AdminPage() {
   const [newInitialStatus, setNewInitialStatus] = useState<'PENDING_UPLOAD' | 'PENDING_PAYMENT'>(
     'PENDING_UPLOAD',
   );
+  const [newEconSubtotal, setNewEconSubtotal] = useState<number>(0);
+  const [newEconSubtotalEdited, setNewEconSubtotalEdited] = useState<boolean>(false);
+  const [newEconShipping, setNewEconShipping] = useState<number>(50);
+  const [newEconDiscount, setNewEconDiscount] = useState<number>(0);
+  const [newEconCodFee, setNewEconCodFee] = useState<number>(0);
+  const [newEconPaymentMethod, setNewEconPaymentMethod] = useState<OrderPaymentMethod>('TRANSFER');
   const [createdLink, setCreatedLink] = useState<{
     orderCode: string;
     customerName?: string | null;
@@ -500,6 +509,30 @@ export function AdminPage() {
   const primaryCreateProduct =
     products.find((p) => p.id === firstCreateItem?.productId) ?? products[0] ?? null;
 
+  const autoEstimatedSubtotal = useMemo(() => {
+    let sum = 0;
+    for (const it of createItems) {
+      const p = products.find((prod) => prod.id === it.productId);
+      if (!p) continue;
+      if (isUnlimitedPairProduct(p)) {
+        const frames = Math.max(2, Math.ceil((it.initialFrameCount || 2) / 2) * 2);
+        sum += calculateFrame4x6Summary(frames, p).promoPrice;
+      } else {
+        sum += resolveProductBasePrice(p);
+      }
+    }
+    return sum;
+  }, [createItems, products]);
+
+  const effectiveCreateSubtotal = newEconSubtotalEdited ? newEconSubtotal : autoEstimatedSubtotal;
+  const effectiveCreateGrandTotal = Math.max(
+    0,
+    effectiveCreateSubtotal +
+      newEconShipping +
+      (newEconPaymentMethod === 'COD' ? newEconCodFee : 0) -
+      newEconDiscount,
+  );
+
   const updateCreateItem = (
     itemId: string,
     updater: (cur: CreateOrderItemDraft) => CreateOrderItemDraft,
@@ -596,6 +629,14 @@ export function AdminPage() {
           : undefined,
         initialStatus: newInitialStatus,
         customerNote: newCustomerNote.trim() || undefined,
+        economics: {
+          subtotal: effectiveCreateSubtotal,
+          shippingFee: newEconShipping,
+          discount: newEconDiscount,
+          codFee: newEconPaymentMethod === 'COD' ? newEconCodFee : 0,
+          grandTotal: effectiveCreateGrandTotal,
+          paymentMethod: newEconPaymentMethod,
+        },
       });
 
       const fullUrl = `${window.location.origin}${res.uploadPath}`;
@@ -633,6 +674,12 @@ export function AdminPage() {
       setNewExternalRef('');
       setNewCustomerNote('');
       setNewInitialStatus('PENDING_UPLOAD');
+      setNewEconSubtotal(0);
+      setNewEconSubtotalEdited(false);
+      setNewEconShipping(50);
+      setNewEconDiscount(0);
+      setNewEconCodFee(0);
+      setNewEconPaymentMethod('TRANSFER');
       setCreateItems([makeCreateItemDraft(products[0]?.id ?? firstItem.productId)]);
       await loadDashboardData();
       setShowCreateModal(false);
@@ -963,9 +1010,21 @@ export function AdminPage() {
     note: string;
     productName?: string;
     items?: BillItem[];
+    economics?: OrderEconomicsInput;
   }) => {
     setCreatedLink(null);
     if (prefill.note) setNewCustomerNote(prefill.note);
+
+    if (prefill.economics) {
+      setNewEconSubtotal(prefill.economics.subtotal);
+      setNewEconSubtotalEdited(true);
+      setNewEconShipping(prefill.economics.shippingFee);
+      setNewEconDiscount(prefill.economics.discount);
+      setNewEconCodFee(prefill.economics.codFee ?? 0);
+      setNewEconPaymentMethod(prefill.economics.paymentMethod === 'COD' ? 'COD' : 'TRANSFER');
+    } else {
+      setNewEconSubtotalEdited(false);
+    }
 
     const billItems = (prefill.items ?? []).filter((bi) => bi.name.trim());
     if (billItems.length > 0 && products.length > 0) {
@@ -1052,6 +1111,18 @@ export function AdminPage() {
               >
                 <Receipt className="h-4 w-4" />
                 สรุปยอด
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('stats')}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition ${
+                  activeTab === 'stats'
+                    ? 'bg-[#302D2B] text-white'
+                    : 'text-[#66605B] hover:bg-[#F5F3F0] hover:text-[#302D2B]'
+                }`}
+              >
+                <BarChart3 className="h-4 w-4" />
+                สถิติ
               </button>
               <button
                 type="button"
@@ -1252,6 +1323,29 @@ export function AdminPage() {
             products={products}
             onCreateOrderFromBill={handleOpenCreateOrderFromBill}
             onOpenProductManager={() => setShowVariantsModal(true)}
+          />
+        </main>
+      ) : activeTab === 'stats' ? (
+        <main className="mx-auto max-w-6xl bg-[#FAF9F7] px-4 pt-5 pb-28 sm:px-6 md:pb-12">
+          <AdminStatsView
+            jwt={session.access_token}
+            orders={orders}
+            products={products}
+            onOpenOrder={(code) => setSelectedOrderCode(code)}
+            onCleanedOrderFiles={(cleanedCodes) => {
+              const cleanedSet = new Set(cleanedCodes);
+              setOrders((prev) =>
+                prev.map((o) =>
+                  cleanedSet.has(o.order_code)
+                    ? {
+                        ...o,
+                        upload_count: 0,
+                        bundle_items: o.bundle_items?.map((b) => ({ ...b, upload_count: 0 })),
+                      }
+                    : o,
+                ),
+              );
+            }}
           />
         </main>
       ) : (
@@ -1865,21 +1959,21 @@ export function AdminPage() {
       )}
 
       {/* =====================================================================
-          5. MOBILE BOTTOM NAVIGATION BAR (ออเดอร์ / สรุปยอด / สินค้า / ติดลายน้ำ)
+          5. MOBILE BOTTOM NAVIGATION BAR (ออเดอร์ / สรุปยอด / สถิติ / สินค้า / ลายน้ำ)
              With safe-area inset bottom padding
          ===================================================================== */}
       <nav
         aria-label="แถบนำทางด้านล่าง"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-[#EAE8E5] bg-white/95 backdrop-blur-md pb-[max(0.35rem,env(safe-area-inset-bottom))] md:hidden"
       >
-        <div className="mx-auto grid max-w-lg grid-cols-4">
+        <div className="mx-auto grid max-w-lg grid-cols-5">
           <button
             type="button"
             onClick={() => {
               setActiveTab('orders');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className={`relative flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-semibold transition ${
+            className={`relative flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 text-[10.5px] font-semibold transition ${
               activeTab === 'orders' ? 'text-[#C65137]' : 'text-[#78726D]'
             }`}
           >
@@ -1900,7 +1994,7 @@ export function AdminPage() {
               setActiveTab('bill');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-semibold transition ${
+            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 text-[10.5px] font-semibold transition ${
               activeTab === 'bill' ? 'text-[#C65137]' : 'text-[#78726D]'
             }`}
           >
@@ -1910,8 +2004,22 @@ export function AdminPage() {
 
           <button
             type="button"
+            onClick={() => {
+              setActiveTab('stats');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 text-[10.5px] font-semibold transition ${
+              activeTab === 'stats' ? 'text-[#C65137]' : 'text-[#78726D]'
+            }`}
+          >
+            <BarChart3 className="h-5 w-5" />
+            <span>สถิติ</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowVariantsModal(true)}
-            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-semibold transition ${
+            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 text-[10.5px] font-semibold transition ${
               showVariantsModal ? 'text-[#C65137]' : 'text-[#78726D]'
             }`}
           >
@@ -1922,12 +2030,12 @@ export function AdminPage() {
           <button
             type="button"
             onClick={() => setShowWatermarkModal(true)}
-            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-semibold transition ${
+            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 text-[10.5px] font-semibold transition ${
               showWatermarkModal ? 'text-[#C65137]' : 'text-[#78726D]'
             }`}
           >
             <Stamp className="h-5 w-5" />
-            <span>ติดลายน้ำ</span>
+            <span>ลายน้ำ</span>
           </button>
         </div>
       </nav>
@@ -2053,6 +2161,15 @@ export function AdminPage() {
           }
           onStatusChange={handleStatusChange}
           onExportZip={handleExportZip}
+          onEconomicsUpdated={(updatedCode, mergedFv) => {
+            setOrders((prev) =>
+              prev.map((o) =>
+                o.order_code === updatedCode
+                  ? { ...o, field_values: { ...(o.field_values ?? {}), ...mergedFv } }
+                  : o,
+              ),
+            );
+          }}
           onDeleted={(deletedCode, mode) => {
             if (mode === 'full') {
               const target = orders.find((o) => o.order_code === deletedCode);
@@ -2525,6 +2642,99 @@ export function AdminPage() {
                   >
                     รอโอนเงิน
                   </button>
+                </div>
+              </div>
+
+              {/* Lightweight Economics Capture (saved into order stats) */}
+              <div className="rounded-2xl border border-[#EAE8E5] bg-[#FAF9F7] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#302D2B]">
+                    ยอดเงินออเดอร์ (บันทึกเข้าสถิติ)
+                  </span>
+                  <span className="rounded-full bg-[#E5F6ED] px-2.5 py-0.5 text-xs font-bold text-[#146145] tabular-nums">
+                    สุทธิ ฿{effectiveCreateGrandTotal.toLocaleString('th-TH')}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[#78726D]">
+                      ราคาสินค้า
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={effectiveCreateSubtotal === 0 ? '' : String(effectiveCreateSubtotal)}
+                      onChange={(e) => {
+                        setNewEconSubtotal(parseInt(e.target.value.replace(/\D/g, ''), 10) || 0);
+                        setNewEconSubtotalEdited(true);
+                      }}
+                      className="input-minimal bg-white py-1.5 text-right text-xs font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[#78726D]">
+                      ค่าส่ง
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={newEconShipping === 0 ? '' : String(newEconShipping)}
+                      onChange={(e) =>
+                        setNewEconShipping(parseInt(e.target.value.replace(/\D/g, ''), 10) || 0)
+                      }
+                      className="input-minimal bg-white py-1.5 text-right text-xs font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[#78726D]">
+                      ส่วนลด
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={newEconDiscount === 0 ? '' : String(newEconDiscount)}
+                      onChange={(e) =>
+                        setNewEconDiscount(parseInt(e.target.value.replace(/\D/g, ''), 10) || 0)
+                      }
+                      className="input-minimal bg-white py-1.5 text-right text-xs font-bold tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    {[0, 50, 60].map((fee) => (
+                      <button
+                        key={fee}
+                        type="button"
+                        onClick={() => setNewEconShipping(fee)}
+                        className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${
+                          newEconShipping === fee
+                            ? 'border-[#C65137] bg-[#FDF6F4] text-[#C65137]'
+                            : 'border-[#EAE8E5] bg-white text-[#78726D]'
+                        }`}
+                      >
+                        {fee === 0 ? 'ส่งฟรี' : `ส่ง ${fee}`}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="inline-flex rounded-full border border-[#EAE8E5] bg-white p-0.5">
+                    {(['TRANSFER', 'COD'] as const).map((pm) => (
+                      <button
+                        key={pm}
+                        type="button"
+                        onClick={() => setNewEconPaymentMethod(pm)}
+                        className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold ${
+                          newEconPaymentMethod === pm
+                            ? 'bg-[#302D2B] text-white'
+                            : 'text-[#78726D]'
+                        }`}
+                      >
+                        {pm === 'COD' ? 'COD' : 'โอนเงิน'}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 

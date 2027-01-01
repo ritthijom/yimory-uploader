@@ -313,6 +313,14 @@ interface CreateOrderBody {
   initialStatus?: 'PENDING_UPLOAD' | 'PENDING_PAYMENT';
   customerNote?: string;
   items?: CreateOrderItemInput[];
+  economics?: {
+    subtotal?: number;
+    shippingFee?: number;
+    discount?: number;
+    codFee?: number;
+    grandTotal?: number;
+    paymentMethod?: 'TRANSFER' | 'COD';
+  };
 }
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
@@ -460,6 +468,26 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const fv: Record<string, string> = {
       ...prep.defaultFieldValues,
     };
+    if (idx === 0 && body.economics && typeof body.economics === 'object') {
+      const safeNum = (v: unknown) => {
+        const n = typeof v === 'number' ? v : Number(v);
+        return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
+      };
+      const sub = safeNum(body.economics.subtotal);
+      const ship = safeNum(body.economics.shippingFee);
+      const disc = safeNum(body.economics.discount);
+      const cod = safeNum(body.economics.codFee);
+      const tot =
+        body.economics.grandTotal !== undefined
+          ? safeNum(body.economics.grandTotal)
+          : Math.max(0, sub + ship + cod - disc);
+      fv._econ_subtotal = String(sub);
+      fv._econ_shipping = String(ship);
+      fv._econ_discount = String(disc);
+      fv._econ_cod = String(cod);
+      fv._econ_total = String(tot);
+      fv._econ_payment_method = body.economics.paymentMethod === 'COD' ? 'COD' : 'TRANSFER';
+    }
     if (isBundle) {
       fv._bundle_id = primaryOrderCode;
       fv._bundle_role = idx === 0 ? 'primary' : 'child';

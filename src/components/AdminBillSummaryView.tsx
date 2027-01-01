@@ -29,6 +29,7 @@ import {
   type BillPaymentMethod,
   type BillSettings,
 } from '../lib/bill';
+import type { OrderEconomicsInput } from '../lib/economics';
 import { isUnlimitedPairProduct, resolveProductBasePrice } from '../lib/pairPricing';
 import { sanitizePromptPayDigits } from '../lib/promptpay';
 import type { Product } from '../types/domain';
@@ -40,6 +41,7 @@ interface AdminBillSummaryViewProps {
     note: string;
     productName?: string;
     items?: BillItem[];
+    economics?: OrderEconomicsInput;
   }) => void;
   onOpenProductManager?: () => void;
 }
@@ -785,6 +787,14 @@ export function AdminBillSummaryView({
                     note: note.trim(),
                     productName: validBillItems[0]?.name,
                     items: validBillItems,
+                    economics: {
+                      subtotal: totals.subtotal,
+                      shippingFee: Math.max(0, shippingFee),
+                      discount: Math.max(0, discount),
+                      codFee: paymentMethod === 'COD' ? Math.max(0, codFee) : 0,
+                      grandTotal: totals.grandTotal,
+                      paymentMethod: paymentMethod === 'COD' ? 'COD' : 'TRANSFER',
+                    },
                   });
                 }}
                 className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border-2 border-yimory-coral/40 bg-yimory-coral-soft/60 px-4 py-2.5 text-sm font-bold text-yimory-coral transition hover:bg-yimory-coral hover:text-white active:scale-[0.98]"
@@ -926,13 +936,25 @@ export function AdminBillSummaryView({
                     {onCreateOrderFromBill && (
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          const entrySubtotal = entry.items.reduce(
+                            (s, it) => s + Math.max(1, it.qty || 1) * Math.max(0, it.price || 0),
+                            0,
+                          );
                           onCreateOrderFromBill({
                             note: entry.note,
                             productName: entry.items[0]?.name,
                             items: entry.items,
-                          })
-                        }
+                            economics: {
+                              subtotal: entrySubtotal,
+                              shippingFee: Math.max(0, entry.shippingFee || 0),
+                              discount: Math.max(0, entry.discount || 0),
+                              codFee: entry.paymentMethod === 'COD' ? Math.max(0, entry.codFee || 0) : 0,
+                              grandTotal: Math.max(0, entry.grandTotal || 0),
+                              paymentMethod: entry.paymentMethod === 'COD' ? 'COD' : 'TRANSFER',
+                            },
+                          });
+                        }}
                         className="inline-flex items-center gap-1 rounded-full bg-yimory-coral-soft px-3 py-1.5 text-xs font-semibold text-yimory-coral transition hover:bg-yimory-coral hover:text-white"
                       >
                         <Plus className="h-3.5 w-3.5" />

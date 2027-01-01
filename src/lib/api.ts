@@ -296,6 +296,15 @@ export interface CreateAdminOrderItemInput {
   itemLabel?: string;
 }
 
+export interface CreateAdminOrderEconomicsInput {
+  subtotal: number;
+  shippingFee: number;
+  discount: number;
+  codFee?: number;
+  grandTotal: number;
+  paymentMethod?: 'TRANSFER' | 'COD';
+}
+
 export function createAdminOrder(
   jwt: string,
   payload: {
@@ -310,6 +319,7 @@ export function createAdminOrder(
     initialStatus?: 'PENDING_UPLOAD' | 'PENDING_PAYMENT';
     customerNote?: string;
     items?: CreateAdminOrderItemInput[];
+    economics?: CreateAdminOrderEconomicsInput;
   },
 ): Promise<{
   order: Order;

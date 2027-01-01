@@ -168,8 +168,8 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
       ...(order.field_values ?? {}),
     };
     for (const [k, v] of Object.entries(body.field_values)) {
-      // Prevent client from overwriting internal _bundle_* or status_override keys
-      if (k.startsWith('_bundle_') || k === 'status_override') continue;
+      // Prevent client from overwriting internal _bundle_*, _econ_*, or status_override keys
+      if (k.startsWith('_bundle_') || k.startsWith('_econ_') || k === 'status_override') continue;
       if (typeof v === 'string') {
         mergedFields[k] = v;
       }
