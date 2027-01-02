@@ -76,6 +76,18 @@ import {
 const LOCAL_LINKS_STORAGE_KEY = 'yimory_admin_order_links_v1';
 const COMPACT_VIEW_STORAGE_KEY = 'yimory_admin_orders_compact_v1';
 
+const ALL_ORDER_STATUSES: OrderStatus[] = [
+  'PENDING_PAYMENT',
+  'PENDING_UPLOAD',
+  'SUBMITTED',
+  'DRAFTING',
+  'WAITING_APPROVAL',
+  'APPROVED',
+  'PRINTING',
+  'SHIPPED',
+  'CANCELLED',
+];
+
 const OTHER_STATUSES: OrderStatus[] = [
   'PENDING_PAYMENT',
   'DRAFTING',
@@ -368,6 +380,10 @@ export function AdminPage() {
   const [selectedOrderCode, setSelectedOrderCode] = useState<string | null>(null);
   const [editingOrder, setEditingOrder] = useState<AdminOrderListItem | null>(null);
   const [swipedRowId, setSwipedRowId] = useState<string | null>(null);
+  const [quickStatusTarget, setQuickStatusTarget] = useState<{
+    order: AdminOrderListItem;
+    anchor?: { top: number; bottom: number; left: number; openUp: boolean };
+  } | null>(null);
   const [editToast, setEditToast] = useState<string | null>(null);
   const [pressingOrderId, setPressingOrderId] = useState<string | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
@@ -448,6 +464,7 @@ export function AdminPage() {
         setShowUserMenu(false);
         setShowOtherStatusPicker(false);
         setDesktopRowMenuId(null);
+        setQuickStatusTarget(null);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -819,6 +836,49 @@ export function AdminPage() {
       }, 2200);
     } catch {
       window.prompt(`คัดลอกข้อความพร้อมลิงก์ออเดอร์ ${order.order_code}:`, message);
+    }
+  };
+
+  const openQuickStatusPicker = (
+    order: AdminOrderListItem,
+    triggerEl?: HTMLElement | null,
+  ) => {
+    if (updatingStatusCode === order.order_code) return;
+    setDesktopRowMenuId(null);
+    setSwipedRowId(null);
+    if (triggerEl && window.innerWidth >= 768) {
+      const rect = triggerEl.getBoundingClientRect();
+      const openUp = window.innerHeight - rect.bottom < 340;
+      const popoverW = 224;
+      const left = Math.min(
+        window.innerWidth - popoverW - 12,
+        Math.max(12, rect.left + rect.width / 2 - popoverW / 2),
+      );
+      setQuickStatusTarget({
+        order,
+        anchor: {
+          top: rect.top,
+          bottom: rect.bottom,
+          left,
+          openUp,
+        },
+      });
+    } else {
+      setQuickStatusTarget({ order });
+    }
+  };
+
+  const handleQuickPickStatus = async (order: AdminOrderListItem, nextStatus: OrderStatus) => {
+    setQuickStatusTarget(null);
+    if (order.status === nextStatus) return;
+    try {
+      await handleStatusChange(order.order_code, nextStatus);
+      setEditToast(
+        `เปลี่ยนสถานะของ ${order.customer_name || order.order_code} เป็น “${ORDER_STATUS_META[nextStatus].label}” แล้ว`,
+      );
+      window.setTimeout(() => setEditToast(null), 3200);
+    } catch {
+      // dashboardError is already set by handleStatusChange
     }
   };
 
@@ -1860,9 +1920,30 @@ export function AdminPage() {
                         )}
                       </div>
 
-                      {/* Right: Single Status Badge + Photo Count (plus payment pill in compact view) */}
+                      {/* Right: Clickable Status Badge (1-tap change) + Photo Count */}
                       <div className="flex shrink-0 flex-col items-end justify-center gap-1.5 pl-1">
-                        <StatusBadge status={order.status} compact />
+                        <button
+                          type="button"
+                          disabled={updatingStatusCode === order.order_code}
+                          onTouchStart={(e) => e.stopPropagation()}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openQuickStatusPicker(order, e.currentTarget);
+                          }}
+                          title="แตะเพื่อเปลี่ยนสถานะ"
+                          aria-label={`เปลี่ยนสถานะ ${order.order_code}`}
+                          className="inline-flex items-center gap-0.5 rounded-full transition hover:brightness-95 active:scale-95 disabled:opacity-60"
+                        >
+                          {updatingStatusCode === order.order_code ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#F5F3F0] px-2.5 py-1 text-[11px] font-semibold text-[#5A544F]">
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              อัปเดต...
+                            </span>
+                          ) : (
+                            <StatusBadge status={order.status} compact />
+                          )}
+                        </button>
                         <div className="flex items-center gap-1.5">
                           {compactView && (
                             <span
@@ -2040,9 +2121,34 @@ export function AdminPage() {
                               </span>
                             </td>
 
-                            {/* สถานะ */}
-                            <td className="px-4 py-3.5">
-                              <StatusBadge status={order.status} compact />
+                            {/* สถานะ (คลิกเปลี่ยนได้ทันทีจากตาราง) */}
+                            <td
+                              className="px-4 py-3.5"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                disabled={updatingStatusCode === order.order_code}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openQuickStatusPicker(order, e.currentTarget);
+                                }}
+                                title="คลิกเพื่อเปลี่ยนสถานะ"
+                                aria-label={`เปลี่ยนสถานะออเดอร์ ${order.order_code}`}
+                                className="group inline-flex items-center gap-1 rounded-full pr-1 transition hover:ring-2 hover:ring-[#C65137]/25 active:scale-95 disabled:opacity-60"
+                              >
+                                {updatingStatusCode === order.order_code ? (
+                                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F3F0] px-2.5 py-1 text-xs font-semibold text-[#5A544F]">
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C65137]" />
+                                    กำลังบันทึก...
+                                  </span>
+                                ) : (
+                                  <>
+                                    <StatusBadge status={order.status} compact />
+                                    <ChevronDown className="h-3.5 w-3.5 text-[#8C8681] opacity-60 transition group-hover:opacity-100" />
+                                  </>
+                                )}
+                              </button>
                             </td>
 
                             {/* วันที่เปิดงาน */}
@@ -2236,6 +2342,109 @@ export function AdminPage() {
           </button>
         </div>
       </nav>
+
+      {/* =====================================================================
+          QUICK INLINE STATUS PICKER (1-Click Change directly from Order Row)
+         ===================================================================== */}
+      {quickStatusTarget && (
+        <div
+          className={`fixed inset-0 z-50 ${
+            quickStatusTarget.anchor
+              ? 'bg-transparent'
+              : 'flex items-end justify-center bg-[#302D2B]/40 backdrop-blur-[2px] sm:items-center sm:p-4'
+          }`}
+          onClick={() => setQuickStatusTarget(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`เปลี่ยนสถานะ ${quickStatusTarget.order.order_code}`}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={
+              quickStatusTarget.anchor
+                ? quickStatusTarget.anchor.openUp
+                  ? {
+                      position: 'fixed',
+                      left: `${quickStatusTarget.anchor.left}px`,
+                      bottom: `${window.innerHeight - quickStatusTarget.anchor.top + 6}px`,
+                      width: '224px',
+                    }
+                  : {
+                      position: 'fixed',
+                      left: `${quickStatusTarget.anchor.left}px`,
+                      top: `${quickStatusTarget.anchor.bottom + 6}px`,
+                      width: '224px',
+                    }
+                : undefined
+            }
+            className={
+              quickStatusTarget.anchor
+                ? 'overflow-hidden rounded-2xl border border-[#EAE8E5] bg-white shadow-2xl'
+                : 'w-full max-w-md overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl'
+            }
+          >
+            {!quickStatusTarget.anchor && (
+              <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
+                <div className="h-1 w-10 rounded-full bg-[#DEDBD7]" />
+              </div>
+            )}
+            <div
+              className={`flex items-center justify-between border-b border-[#EAE8E5] ${
+                quickStatusTarget.anchor ? 'px-3 py-2' : 'px-5 py-3.5'
+              }`}
+            >
+              <div className="min-w-0">
+                <p
+                  className={`truncate font-bold text-[#302D2B] ${
+                    quickStatusTarget.anchor ? 'text-xs' : 'text-sm'
+                  }`}
+                >
+                  เปลี่ยนสถานะ · {quickStatusTarget.order.customer_name || quickStatusTarget.order.order_code}
+                </p>
+                {!quickStatusTarget.anchor && (
+                  <p className="font-mono text-[11px] text-[#78726D]">
+                    {quickStatusTarget.order.order_code}
+                  </p>
+                )}
+              </div>
+              {!quickStatusTarget.anchor && (
+                <button
+                  type="button"
+                  onClick={() => setQuickStatusTarget(null)}
+                  aria-label="ปิด"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#78726D] hover:bg-[#F5F3F0]"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              )}
+            </div>
+            <div
+              className={`max-h-[65dvh] divide-y divide-[#F0EDE8] overflow-y-auto ${
+                quickStatusTarget.anchor
+                  ? 'p-1.5'
+                  : 'px-2 py-2 pb-[max(1rem,env(safe-area-inset-bottom))]'
+              }`}
+            >
+              {ALL_ORDER_STATUSES.map((st) => {
+                const isCurrent = quickStatusTarget.order.status === st;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => void handleQuickPickStatus(quickStatusTarget.order, st)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl text-left transition ${
+                      quickStatusTarget.anchor ? 'min-h-[36px] px-2 py-1.5' : 'min-h-[46px] px-3 py-2'
+                    } ${isCurrent ? 'bg-[#FDF6F4]' : 'hover:bg-[#FAF9F7]'}`}
+                  >
+                    <StatusBadge status={st} compact />
+                    {isCurrent && <Check className="h-4 w-4 shrink-0 text-[#C65137]" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* =====================================================================
           OTHER STATUS PICKER SHEET ("อื่น ๆ" Tab)

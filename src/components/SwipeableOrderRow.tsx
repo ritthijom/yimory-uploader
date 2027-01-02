@@ -168,8 +168,15 @@ export function SwipeableOrderRow({
       </div>
 
       {/* Foreground Swipeable Row */}
-      <button
-        type="button"
+      <div
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleClickForeground();
+          }
+        }}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
@@ -188,12 +195,12 @@ export function SwipeableOrderRow({
         style={{
           transform: `translate3d(${dragOffset}px, 0, 0)`,
         }}
-        className={`relative z-10 flex w-full select-none touch-pan-y items-center gap-3 px-4 text-left ${
+        className={`relative z-10 flex w-full cursor-pointer select-none touch-pan-y items-center gap-3 px-4 text-left ${
           dragging ? '' : 'transition-transform duration-200 ease-out'
         } ${rowClassName}`}
       >
         {children}
-      </button>
+      </div>
     </div>
   );
 }
