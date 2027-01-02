@@ -43,6 +43,7 @@ import { AdminWatermarkToolModal } from '../components/AdminWatermarkToolModal';
 import { AnimatedCheckmark } from '../components/AnimatedCheckmark';
 import { ProductSymbolIcon, getShortProductName } from '../components/ProductSymbolIcon';
 import { StatusBadge } from '../components/StatusBadge';
+import { SwipeableOrderRow } from '../components/SwipeableOrderRow';
 import { WarmSelect } from '../components/WarmSelect';
 import { YimoryLoader } from '../components/YimoryLoader';
 import { YimoryLogo } from '../components/YimoryLogo';
@@ -366,6 +367,7 @@ export function AdminPage() {
   // Export, Edit & Detail drawer state
   const [selectedOrderCode, setSelectedOrderCode] = useState<string | null>(null);
   const [editingOrder, setEditingOrder] = useState<AdminOrderListItem | null>(null);
+  const [swipedRowId, setSwipedRowId] = useState<string | null>(null);
   const [editToast, setEditToast] = useState<string | null>(null);
   const [pressingOrderId, setPressingOrderId] = useState<string | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
@@ -1760,34 +1762,44 @@ export function AdminPage() {
                     ? parseInt(order.field_values?._econ_total ?? '', 10) || 0
                     : 0;
                   const isPressing = pressingOrderId === order.id;
+                  const rowLinkPath = order.upload_link_path || cachedLinks[order.order_code];
+                  const isRowCopied = copiedRowCode === order.order_code;
 
                   return (
-                    <button
+                    <SwipeableOrderRow
                       key={order.id}
-                      type="button"
-                      onPointerDown={(e) => startRowLongPress(order, e)}
-                      onPointerMove={moveRowLongPress}
-                      onPointerUp={cancelRowLongPress}
-                      onPointerCancel={cancelRowLongPress}
-                      onPointerLeave={cancelRowLongPress}
-                      onContextMenu={(e) => {
-                        if (longPressTriggeredRef.current || isPressing) {
-                          e.preventDefault();
-                        }
-                      }}
-                      onClick={() => {
+                      isOpen={swipedRowId === order.id}
+                      onOpenChange={(open) => setSwipedRowId(open ? order.id : null)}
+                      hasLink={Boolean(rowLinkPath)}
+                      isCopied={isRowCopied}
+                      isLongPressing={isPressing}
+                      onLongPressStart={(e) => startRowLongPress(order, e)}
+                      onLongPressMove={moveRowLongPress}
+                      onLongPressCancel={cancelRowLongPress}
+                      onTapRow={() => {
                         if (longPressTriggeredRef.current) {
                           longPressTriggeredRef.current = false;
                           return;
                         }
                         setSelectedOrderCode(order.order_code);
                       }}
-                      className={`flex w-full select-none touch-pan-y items-center gap-3 px-4 text-left transition-all duration-150 ${
+                      onCopyLink={() => {
+                        void handleCopyRowLink(order);
+                        setEditToast(
+                          `คัดลอกข้อความพร้อมลิงก์ของ ${order.customer_name || order.order_code} แล้ว วางส่งในแชทได้เลย`,
+                        );
+                        window.setTimeout(() => {
+                          setSwipedRowId((cur) => (cur === order.id ? null : cur));
+                        }, 650);
+                        window.setTimeout(() => setEditToast(null), 3500);
+                      }}
+                      onEdit={() => setEditingOrder(order)}
+                      rowClassName={`${
                         isPressing
                           ? 'scale-[0.985] bg-[#FDF6F4]'
                           : isPendingPayment
                             ? 'border-l-4 border-l-[#FF5500] bg-[#FFF7F2] hover:bg-[#FFEEE4] active:bg-[#FFE5D6]'
-                            : 'hover:bg-[#FAF9F7] active:bg-[#F3F1EE]'
+                            : 'bg-white hover:bg-[#FAF9F7] active:bg-[#F3F1EE]'
                       } ${compactView ? 'min-h-[60px] py-3' : 'min-h-[82px] py-3.5'}`}
                     >
                       {/* Left: Symbolic Product Icon (48px, hidden in compact view & ultra-narrow <350px) */}
@@ -1876,17 +1888,17 @@ export function AdminPage() {
                           </span>
                         </div>
                       </div>
-                    </button>
+                    </SwipeableOrderRow>
                   );
                 })}
               </div>
 
-              {/* Mobile Compact Mode Toggle + Long-Press Tip at bottom of list */}
+              {/* Mobile Compact Mode Toggle + Swipe/Long-Press Tip at bottom of list */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EAE8E5] bg-[#FAF9F7] px-4 py-3 text-xs text-[#78726D] lg:hidden">
                 <div>
                   <span>แสดง {filteredOrders.length} ออเดอร์</span>
                   <span className="ml-1.5 text-[11px] text-[#9A938D]">
-                    · กดค้างที่รายการเพื่อแก้สินค้า
+                    · ปัดซ้ายส่งลิงก์/แก้ไข
                   </span>
                 </div>
                 <button
